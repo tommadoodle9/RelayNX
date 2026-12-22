@@ -12,6 +12,9 @@
 #include "core/sources.hpp"
 #include "core/titles.hpp"
 
+#include <aurore/cadran/ui/live_prefs.hpp>
+#include <aurore/cadran/ui/prefs.hpp>
+
 #include <cstdlib>
 
 namespace relay::ui
@@ -25,6 +28,7 @@ constexpr int VERIFY_ROW  = 1;
 constexpr int UPDATES_ROW = 2;
 constexpr int UPDATER_ROW = 3;
 constexpr int CRASH_ROW   = 4;
+constexpr int THEME_ROW   = 5;
 
 } // namespace
 
@@ -82,6 +86,12 @@ void ConsoleTab::reload()
     crashes.detail  = "What Atmosphère wrote the last few times something stopped";
     crashes.payload = CRASH_ROW;
     this->source.add(health, crashes);
+
+    Row look;
+    look.title   = std::string("Theme: ") + relay::Config::get().theme;
+    look.detail  = "System, light or dark — the app's own look, not the console's";
+    look.payload = THEME_ROW;
+    this->source.add(health, look);
 
     if (this->list)
         this->list->reloadData();

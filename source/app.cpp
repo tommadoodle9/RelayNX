@@ -23,6 +23,7 @@
 
 #include "core/files.hpp"
 
+#include <aurore/cadran/ui/live_prefs.hpp>
 #include <aurore/cadran/ui/prefs.hpp>
 #include <aurore/cadran/ui/cadran_frame.hpp>
 

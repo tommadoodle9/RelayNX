@@ -38,6 +38,8 @@ struct Config
     /// makes it safe — the package's own content meta, decrypted from its key
     /// dump — is verified against a real package before this is on.
     bool installEnabled = true;
+    /// The look: "system", "light" or "dark", handed to Cadran at start-up
+    std::string theme = "dark";
 
     static Config& get();
 
