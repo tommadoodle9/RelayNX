@@ -30,6 +30,12 @@ jobs:
           git -C extern/aurore submodule update --init --recursive --depth 1
           ls extern/aurore/library/lib/platforms/switch/switch_wrapper.c
 
+      - name: Libraries
+        run: |
+          set -eux
+          pacman -Sy --noconfirm --needed switch-curl switch-libwebp switch-libzstd             switch-freetype switch-libpng switch-pkg-config switch-deko3d || true
+          ls $DEVKITPRO/portlibs/switch/lib | sort | head -20
+
       - name: Configure
         run: |
           cmake -B build -G Ninja \
