@@ -177,8 +177,6 @@ void Config::load()
     if (const json::Value* pass = root.find("dbi_pass_path"))
         this->dbiPassPath = pass->asBool(this->dbiPassPath);
 
-        if (const json::Value* look = root.find("theme"); look && look->isString())
-            this->theme = look->asString();
     if (const json::Value* list = root.find("sources"))
     {
         if (list->isArray() && list->size() > 0)
@@ -235,7 +233,6 @@ void Config::save() const
     root.set("download_dir", this->downloadDir);
     root.set("dbi_path", this->dbiPath);
     root.set("dbi_pass_path", this->dbiPassPath);
-    root.set("theme", this->theme);
 
     json::Value list = json::Value::makeArray();
     for (const Source& source : this->sources)

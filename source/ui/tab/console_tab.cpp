@@ -28,7 +28,6 @@ constexpr int VERIFY_ROW  = 1;
 constexpr int UPDATES_ROW = 2;
 constexpr int UPDATER_ROW = 3;
 constexpr int CRASH_ROW   = 4;
-constexpr int THEME_ROW   = 5;
 
 } // namespace
 
@@ -87,11 +86,6 @@ void ConsoleTab::reload()
     crashes.payload = CRASH_ROW;
     this->source.add(health, crashes);
 
-    Row look;
-    look.title   = std::string("Theme: ") + relay::Config::get().theme;
-    look.detail  = "System, light or dark — the app's own look, not the console's";
-    look.payload = THEME_ROW;
-    this->source.add(health, look);
 
     if (this->list)
         this->list->reloadData();
