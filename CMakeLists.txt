@@ -19,7 +19,7 @@ include(${AURORE_LIBRARY}/cmake/toolchain.cmake)
 project(relaynx C CXX)
 
 set(VERSION_MAJOR "1")
-set(VERSION_MINOR "0")
+set(VERSION_MINOR "1")
 set(VERSION_ALTER "0")
 set(VERSION_BUILD "0")
 set(PACKAGE_NAME "dev.relaynx.relay")
