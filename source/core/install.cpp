@@ -1195,6 +1195,49 @@ bool hasApplication(uint64_t titleId)
 } // namespace
 #endif
 
+std::string crashReports()
+{
+    std::string out;
+
+    // Atmosphère leaves a report for every crash: the title, the result code,
+    // and enough registers to be useless without a debugger. The first lines
+    // of each are what a person can act on
+    const std::string folder = "sdmc:/atmosphere/crash_reports";
+    std::vector<relay::files::Entry> found = relay::files::list(folder);
+
+    int shown = 0;
+    for (const relay::files::Entry& entry : found)
+    {
+        if (entry.size == 0 || entry.name.size() < 4 || entry.name.compare(entry.name.size() - 4, 4, ".log") != 0)
+            continue;
+
+        std::string text;
+        if (!relay::files::readFile(relay::paths::join(folder, entry.name), text))
+            continue;
+
+        // The title id is in the file name, the reason in the first lines
+        std::string reason;
+        for (const char* key : { "Result:", "Process Name:", "Program ID:" })
+        {
+            const size_t at = text.find(key);
+            if (at == std::string::npos)
+                continue;
+            size_t end = text.find('\n', at);
+            if (end == std::string::npos)
+                end = text.size();
+            reason += "  " + text.substr(at, end - at) + "\n";
+        }
+
+        out += entry.name + "\n" + reason + "\n";
+        if (++shown >= 5)
+            break;
+    }
+
+    if (out.empty())
+        out = "No crash reports on the card.\n";
+    return out;
+}
+
 std::string consoleSummary()
 {
     std::string out;

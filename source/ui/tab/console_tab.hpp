@@ -23,6 +23,7 @@ class ConsoleTab : public Page
     void check();
     void verify();
     void findUpdates();
+    void checkForUpdate();
 
     ListSource source;
     aurore::RecyclerFrame* list = nullptr;

@@ -162,6 +162,9 @@ int dumpLibrary(std::string& out);
 /// network. Fast enough to ask every time the screen is drawn.
 std::string consoleSummary();
 
+/// The last few crash reports Atmosph√®re left on the card, in short form.
+std::string crashReports();
+
 /// Looks for the states that stop a title starting ó records with no
 /// application behind them, applications whose contents are missing from the
 /// card ó and repairs the ones that can be repaired. `problems` counts what it

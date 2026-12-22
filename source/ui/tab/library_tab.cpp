@@ -171,7 +171,16 @@ void LibraryTab::reload()
 
             if (here == this->items.size())
             {
-                int section = this->source.addSection(std::to_string(here) + (here == 1 ? " application" : " applications"));
+                uint64_t used = 0;
+                for (const titles::Title& title : this->items)
+                    if (title.here)
+                        used += title.size;
+                const uint64_t freeBytes = relay::files::freeSpace(
+                    relay::paths::parent(relay::paths::downloadsDir()));
+
+                int section = this->source.addSection(
+                    std::to_string(here) + (here == 1 ? " application" : " applications") + "   " +
+                    relay::files::human(used) + " on the card   " + relay::files::human(freeBytes) + " free");
                 for (size_t i = 0; i < this->items.size(); i++)
                     this->addRow(section, i);
             }

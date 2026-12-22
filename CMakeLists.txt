@@ -68,6 +68,8 @@ add_subdirectory(${AURORE_LIBRARY} ${CMAKE_BINARY_DIR}/aurore)
 program_target(relaynx "${RELAY_SRC}")
 set_target_properties(relaynx PROPERTIES CXX_STANDARD 23 CXX_STANDARD_REQUIRED ON CXX_SCAN_FOR_MODULES OFF)
 target_include_directories(relaynx PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/source)
+target_compile_definitions(relaynx PRIVATE
+        RELAYNX_VERSION="${VERSION_MAJOR}.${VERSION_MINOR}.${VERSION_ALTER}")
 target_link_libraries(relaynx PRIVATE aurore)
 
 # Sources are fetched with libcurl. On the console switch-curl is built against
