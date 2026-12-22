@@ -1,0 +1,22 @@
+# Builds
+build/
+build-*/
+*.nro
+*.elf
+*.nacp
+
+# Third-party toolkit: scripts/bootstrap.sh fetches it, pinned
+extern/
+
+# Keys are never in a repository
+*.keys
+prod.keys
+prod.keys.*
+
+# The app's own data, when it is run beside the source
+relaynx-data/
+logs/
+*.part
+
+# Capy workspace bookkeeping
+.capy-managed.json

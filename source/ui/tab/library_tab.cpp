@@ -1,0 +1,305 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Relay NX — the library: the applications on the console, started from here
+
+#include "ui/tab/library_tab.hpp"
+
+#include "core/config.hpp"
+#include "core/files.hpp"
+#include "core/install.hpp"
+
+#include <cstdio>
+#include <cstring>
+
+#ifdef __SWITCH__
+#include <switch.h>
+#endif
+
+namespace relay::ui
+{
+
+namespace
+{
+
+/// A row that is not a title
+constexpr int CLEAN_ROW = -1;
+
+/// What the console says about itself. The version line carries Atmosphère's
+/// own mark: `|E` on an emuMMC boot and bare on the console's own NAND, which
+/// is the only way an app can tell the two apart.
+struct Platform
+{
+    std::string version; ///< "23.5.0"
+    std::string title;   ///< "AMS 1.12.3|E"
+};
+
+Platform platform()
+{
+    Platform found;
+#ifdef __SWITCH__
+    if (R_SUCCEEDED(setsysInitialize()))
+    {
+        SetSysFirmwareVersion version = {};
+        const Result got              = setsysGetFirmwareVersion(&version);
+        setsysExit();
+        if (R_SUCCEEDED(got))
+        {
+            found.version = std::string(version.display_version,
+                strnlen(version.display_version, sizeof(version.display_version)));
+            found.title = std::string(version.display_title,
+                strnlen(version.display_title, sizeof(version.display_title)));
+        }
+    }
+#endif
+    if (found.version.empty())
+        found.version = "unknown";
+    return found;
+}
+
+/// What the console says about which NAND it booted: 0 = the console's own NAND,
+/// 1 = a partition emuMMC, 2 = a file emuMMC. Atmosphère's exosphere answers
+/// this itself; nothing in the stock firmware reports it.
+uint64_t emummcType()
+{
+    uint64_t type = 0;
+#ifdef __SWITCH__
+    if (R_SUCCEEDED(splInitialize()))
+    {
+        const Result got = splGetConfig(static_cast<SplConfigItem>(65007), &type);
+        splExit();
+        if (R_FAILED(got))
+            type = 0;
+    }
+#endif
+    return type;
+}
+
+bool onEmuMmc()
+{
+    return emummcType() != 0;
+}
+
+std::string versionLine(const titles::Title& title)
+{
+    std::string line = "v" + title.version;
+    if (title.size > 0)
+        line += "   " + files::human(title.size);
+    return line;
+}
+
+} // namespace
+
+LibraryTab::LibraryTab()
+{
+    this->status = new aurore::Label();
+    this->status->setFontSize(20);
+    this->status->setMarginLeft(24);
+    this->status->setMarginTop(12);
+    this->status->setMarginBottom(8);
+    this->status->setText("Reading the console…");
+    this->addView(this->status);
+
+    this->list = makeList(&this->source);
+    this->addView(this->list);
+
+    {
+        const Platform info = platform();
+        aurore::Logger::info("this NAND: version \"{}\" title \"{}\" emummc type {}",
+            info.version, info.title, emummcType());
+    }
+
+    this->source.onSelect = [this](const Row& row)
+    {
+        if (row.payload == CLEAN_ROW)
+            this->clean();
+        else
+            this->choose(row.payload);
+    };
+
+    this->reload();
+}
+
+void LibraryTab::reload()
+{
+    if (this->loading)
+        return;
+    this->loading = true;
+
+    auto alive = this->token();
+    aurore::async([this, alive]()
+        {
+        std::vector<titles::Title> found;
+        try
+        {
+            found = titles::applications();
+        }
+        catch (const std::exception& error)
+        {
+            aurore::Logger::error("reading the library failed: {}", error.what());
+            aurore::sync([error = std::string(error.what())]()
+                { aurore::Application::crash("The library could not be read.\n\n" + error); });
+            return;
+        }
+        aurore::sync([this, alive, found = std::move(found)]()
+            {
+            if (!*alive)
+                return; // the tab was left while the console was being read
+            this->loading = false;
+            this->items   = found;
+            this->source.clear();
+
+            if (this->items.empty())
+            {
+                this->status->setText("No applications on the console");
+                this->list->reloadData();
+                return;
+            }
+
+            int tools = this->source.addSection("This NAND");
+            Row sweep;
+            sweep.title   = "Clean this NAND";
+            sweep.detail  = "Removes every title here, with its files, in one go";
+            sweep.payload = CLEAN_ROW;
+            sweep.opens   = true;
+            this->source.add(tools, sweep);
+
+            // Two sections wherever the emuMMC arrived with the other NAND's
+            // records: what this NAND holds, and what only the other one does
+            size_t here = 0;
+            for (const titles::Title& title : this->items)
+                if (title.here)
+                    here++;
+
+            if (here == this->items.size())
+            {
+                int section = this->source.addSection(std::to_string(here) + (here == 1 ? " application" : " applications"));
+                for (size_t i = 0; i < this->items.size(); i++)
+                    this->addRow(section, i);
+            }
+            else
+            {
+                int mine = this->source.addSection("Installed on this NAND  ·  " + std::to_string(here));
+                for (size_t i = 0; i < this->items.size(); i++)
+                    if (this->items[i].here)
+                        this->addRow(mine, i);
+
+                const size_t other = this->items.size() - here;
+                int theirs = this->source.addSection("From the other NAND  ·  " + std::to_string(other));
+                for (size_t i = 0; i < this->items.size(); i++)
+                    if (!this->items[i].here)
+                        this->addRow(theirs, i);
+            }
+
+            this->status->setText("Relay NX   ·   " + std::to_string(this->items.size()) + " applications");
+            this->list->reloadData(); });
+    });
+}
+
+void LibraryTab::clean()
+{
+    const Platform info = platform();
+    const uint64_t kind = emummcType();
+
+    // The console's own NAND is not something to clean by accident, so this
+    // refuses unless the console itself says it booted an emuMMC
+    if (kind == 0)
+    {
+        notify("This is not the emuMMC",
+            "Relay NX will not clean the console's own NAND. This boot reports firmware " + info.version +
+                ", and Atmosphère says no emuMMC is active.");
+        return;
+    }
+
+    confirm("Clean this NAND?",
+        "This is an emuMMC boot (" + info.version + ", " +
+            (kind == 1 ? "partition" : "file") + " emuMMC).\n\n"
+        "Every title it knows about is removed: record, entry and files, from the card and from "
+        "the emuMMC's own memory. The console's NAND keeps its games and saves.",
+        "Clean", [this]()
+        {
+            auto* working = ui::working("Cleaning this NAND…");
+            aurore::async([this, working]()
+                {
+                install::Removed gone = install::removeAll(
+                    [working](const std::string& line)
+                    { aurore::sync([working, line]() { working->setText(line); }); },
+                    true);
+
+                aurore::sync([this, working, gone]()
+                    {
+                    working->close();
+                    files::writeFile(paths::join(paths::logsDir(), "remove.txt"), gone.steps);
+                    notify(gone.ok ? "NAND cleaned" : "Clean stopped early",
+                        gone.ok ? std::to_string(gone.contents) + " content files deleted"
+                                : gone.error);
+                    this->reload(); });
+                });
+        });
+}
+
+void LibraryTab::addRow(int section, size_t index)
+{
+    const titles::Title& title = this->items[index];
+    Row row;
+    row.title   = title.name;
+    row.detail  = title.author;
+    row.badge   = versionLine(title);
+    row.payload = static_cast<int>(index);
+    row.icon    = title.iconPath.empty() ? "" : title.iconPath;
+    row.opens   = true;
+    this->source.add(section, row);
+}
+
+void LibraryTab::choose(int index)
+{
+    if (index < 0 || static_cast<size_t>(index) >= this->items.size())
+        return;
+
+    const titles::Title title = this->items[static_cast<size_t>(index)];
+
+    // Two buttons: start it, or take it back out of the console. Removal is
+    // here, next to the thing being removed, on purpose.
+    auto* dialog = new aurore::Dialog(title.name + "\n\nTitle id " + title.hex() + "   ·   Version " +
+                                      title.version);
+    dialog->addButton("Start", [title]()
+        {
+            std::string error;
+            if (!titles::launch(title.id, error))
+                notify("Cannot start " + title.name, error); });
+    dialog->addButton("Inspect", [this, title]()
+        {
+            // The console's own entry, written out in the shape an install
+            // builds, so the two can be compared without touching either
+            std::string report = install::describeEntry(title.id);
+            files::writeFile(paths::join(paths::logsDir(), "entry-" + title.hex() + ".txt"),
+                title.name + "\nTitle id " + title.hex() + "\n\n" + report);
+            notify("Entry written to logs", "entry-" + title.hex() + ".txt"); });
+    dialog->addButton("Remove", [this, title]()
+        {
+            confirm("Remove " + title.name + "?",
+                title.here ? "Its record, its entry and its contents are deleted from the card. "
+                             "Saves are kept."
+                           : "This NAND has no content for it — the record was left by the other "
+                             "NAND's install. Its record is dropped here; the other NAND is untouched.",
+                "Remove", [this, title]()
+                {
+                    auto* working = ui::working("Removing " + title.name);
+                    aurore::async([this, title, working]()
+                        {
+                        install::Removed gone = install::remove(title.id,
+                            [working](const std::string& line)
+                            { aurore::sync([working, line]() { working->setText(line); }); });
+
+                        aurore::sync([this, working, gone, title]()
+                            {
+                            working->close();
+                            files::writeFile(paths::join(paths::logsDir(), "remove.txt"),
+                                title.name + "\n" + gone.steps);
+                            if (!gone.ok)
+                                notify("Could not remove " + title.name, gone.error);
+                            this->reload(); });
+                        });
+                }); });
+    dialog->open();
+}
+
+} // namespace relay::ui
