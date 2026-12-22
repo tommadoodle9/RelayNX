@@ -28,6 +28,7 @@ jobs:
           git clone https://github.com/JigSawFr/aurore extern/aurore
           git -C extern/aurore checkout 33af8435
           git -C extern/aurore submodule update --init --recursive --depth 1
+          python3 scripts/aurore-socket.py
           ls extern/aurore/library/lib/platforms/switch/switch_wrapper.c
 
       - name: Libraries

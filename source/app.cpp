@@ -108,7 +108,7 @@ void openLog()
 } // namespace
 
 #ifdef __SWITCH__
-extern "C" int relaySocketBuffers(void);
+extern "C" int relaySocketBuffers(void) __attribute__((weak));
 #endif
 
 /// Where the time goes, written once a launch to logs/speed.txt: the network
@@ -153,7 +153,10 @@ void writeSpeedReport()
         out += "wifi: " + relay::http::link() + "\n";
         out += std::string("mode: ") + (titleMode() ? "application" : "applet") + "\n";
 #ifdef __SWITCH__
-        out += std::string("socket buffers: ") + (relaySocketBuffers() ? "1 MiB accepted" : "refused, defaults kept") + "\n";
+        out += std::string("socket buffers: ") +
+               (!relaySocketBuffers ? "not patched into this toolkit"
+                                    : (relaySocketBuffers() ? "1 MiB accepted" : "refused, defaults kept")) +
+               "\n";
 #endif
 
         // The card: 32 MiB written, then read back
