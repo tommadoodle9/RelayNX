@@ -6,6 +6,7 @@
 #include "core/config.hpp"
 #include "core/files.hpp"
 #include "core/http.hpp"
+#include "core/install.hpp"
 #include "core/console.hpp"
 #include "core/package.hpp"
 #include "core/covers.hpp"
@@ -1276,12 +1277,74 @@ class CatalogView : public aurore::Box
         std::string detail       = item.size > 0 ? files::human(item.size) : "";
         if (!item.version.empty())
             detail += (detail.empty() ? "" : "   ·   ") + ("v" + item.version);
-        // Two buttons: a third is not shown on every layout, and both of these
-        // matter. B cancels.
+
+        // Everything the catalogue holds for this game: the base, its update,
+        // and each extra. One action installs the lot in the order an install
+        // needs — base, then update, then add-ons
+        std::vector<sources::Item> set;
+        if (!item.titleId.empty())
+        {
+            for (const sources::Item& other : this->all)
+            {
+                if (other.titleId != item.titleId)
+                    continue;
+                const bool update = other.title.find("update") != std::string::npos ||
+                                    other.filename.find("update") != std::string::npos;
+                const bool extra = other.title.find("DLC") != std::string::npos ||
+                                   other.filename.find("DLC") != std::string::npos;
+                if (!update && !extra)
+                    set.insert(set.begin(), other); // the base goes first
+                else
+                    set.push_back(other);
+            }
+        }
+
         auto* dialog = new aurore::Dialog(item.title + "\n\n" + detail);
         dialog->addButton("Inside", [item]() { inspectRemote(item.url); });
         dialog->addButton("Download", [item]() { download(item.url, item.filename, item.size); });
+
+        if (set.size() > 1)
+            dialog->addButton("Install all", [set]()
+                {
+                    auto* working = ui::working("Installing the set");
+                    aurore::async([set, working]()
+                        {
+                        int done = 0, failed = 0;
+                        std::string trail;
+
+                        for (const sources::Item& part : set)
+                        {
+                            aurore::sync([working, part]()
+                                { working->setText("Installing " + part.title); });
+
+                            install::Installed made = install::installFromUrl(part.url, {},
+                                [working](const std::string& line)
+                                {
+                                    aurore::sync([working, line]()
+                                        { working->setText(line); });
+                                },
+                                true, {});
+
+                            trail += part.title + ": " + (made.ok ? "ok" : made.error) + "\n";
+                            if (made.ok)
+                                done++;
+                            else
+                                failed++;
+                        }
+
+                        files::writeFile(paths::join(paths::logsDir(), "set.txt"), trail);
+
+                        aurore::sync([working, done, failed, trail]()
+                            {
+                            working->close();
+                            notify(std::to_string(done) + " part(s) installed",
+                                failed ? std::to_string(failed) + " did not go in:\n\n" + trail : trail);
+                            });
+                        });
+                });
+
         dialog->open();
+
     }
 
     Source source_;
