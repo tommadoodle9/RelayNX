@@ -16,13 +16,19 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Tooling
-        run: |
-          command -v git >/dev/null 2>&1 || pacman -Sy --noconfirm git
-          git config --global --add safe.directory '*'
-
       - name: Aurore
-        run: ./scripts/bootstrap.sh
+        run: |
+          set -eux
+          if ! command -v git >/dev/null 2>&1; then
+            (pacman -Sy --noconfirm --needed git) || (apt-get update && apt-get install -y git)
+          fi
+          git config --global --add safe.directory '*'
+          git --version
+          echo "DEVKITPRO=${DEVKITPRO:-unset}"
+          git clone https://github.com/JigSawFr/aurore extern/aurore
+          git -C extern/aurore checkout 33af8435
+          git -C extern/aurore submodule update --init --recursive --depth 1
+          ls extern/aurore/library/lib/platforms/switch/switch_wrapper.c
 
       - name: Configure
         run: |
