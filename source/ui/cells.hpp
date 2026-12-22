@@ -110,6 +110,9 @@ void registerCells();
 
 /// A message with a "Close" button.
 void notify(const std::string& title, const std::string& text);
+
+/// A success, said and gone: a strip that needs no button.
+void toast(const std::string& text);
 /// A question with "Cancel" and `yes`.
 void confirm(const std::string& title, const std::string& text, const std::string& yes, std::function<void()> onYes);
 /// A dialog that stays open while work runs: give it a line as it moves, and

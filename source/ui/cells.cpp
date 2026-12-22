@@ -3,6 +3,8 @@
 
 #include "ui/cells.hpp"
 
+#include <aurore/cadran/ui/ui.hpp>
+
 #include "app.hpp"
 
 #include "core/config.hpp"
@@ -303,6 +305,13 @@ aurore::RecyclerFrame* makeList(ListSource* source)
     // The rows stop short of the screen's edge, as the console's own lists do
     list->setPaddingRight(aurore::dp(20));
     return list;
+}
+
+void toast(const std::string& text)
+{
+    // A success does not need a button: Cadran draws it, says it, and takes it
+    // away on its own
+    ::ui::notify(text, ::ui::Toast::Done);
 }
 
 void notify(const std::string& title, const std::string& text)
