@@ -1185,6 +1185,7 @@ class CatalogView : public aurore::Box
                 again.title   = terms[i];
                 again.detail  = i == 0 ? "The last thing looked for" : "Looked for before";
                 again.payload = ROW_RECENT * 1000 - static_cast<int>(i);
+                again.opens   = true;
                 this->source.add(section, again);
             }
         }

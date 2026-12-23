@@ -238,6 +238,18 @@ LibraryTab::LibraryTab()
             info.version, info.title, emummcType());
     }
 
+    // The foot of the screen says what the keys do here, the way the console
+    // does: two ways of looking at the library, and how tightly it sits
+    this->registerAction("Rows or covers", aurore::BUTTON_X, [this](aurore::View*)
+        {
+        this->toggleView();
+        return true; });
+
+    this->registerAction("Tighter or roomier", aurore::BUTTON_Y, [this](aurore::View*)
+        {
+        this->toggleDensity();
+        return true; });
+
     this->source.onSelect = [this](const Row& row)
     {
         if (row.payload == CLEAN_ROW)

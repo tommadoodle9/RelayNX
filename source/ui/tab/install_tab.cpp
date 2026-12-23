@@ -495,6 +495,11 @@ InstallTab::InstallTab()
     this->source.onSelect = [this](const Row& row)
     { this->choose(row); };
 
+    this->registerAction("Look again", aurore::BUTTON_Y, [this](aurore::View*)
+        {
+        this->reload();
+        return true; });
+
     this->reload();
 }
 
