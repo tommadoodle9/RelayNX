@@ -29,6 +29,22 @@ std::string lower(std::string text)
     return text;
 }
 
+/// The source as it is asked: with the console's own device header when the
+/// source carries no account's token. A site that knows consoles by serial
+/// and device id refuses everything else with a 401, and the whole-catalogue
+/// read went out without it while single pages carried it.
+Source withIdentity(Source source)
+{
+    bool authorized = false;
+    for (const std::string& header : source.headers)
+        authorized |= header.compare(0, 14, "Authorization:") == 0;
+
+    if (!authorized)
+        if (const std::string device = relay::console::deviceHeaderFor(relay::http::host(source.url)); !device.empty())
+            source.headers.push_back(device);
+    return source;
+}
+
 std::string decodeUrl(const std::string& text)
 {
     std::string out;
@@ -987,6 +1003,10 @@ Catalog catalogue(const Source& source, bool refresh, const std::function<void(i
 
     all.items.clear();
 
+    // The same identity every page of it: the catalogue read skips fetch(),
+    // so this is where the device header has to be added
+    const Source asked = withIdentity(source);
+
     // The service pages by limit/offset and ignores sorting: walk every page
     const int pageSize = 500;
     int page           = 0;
@@ -996,7 +1016,7 @@ Catalog catalogue(const Source& source, bool refresh, const std::function<void(i
         query.offset = page * pageSize;
         query.limit  = pageSize;
 
-        Catalog chunk = readUltranx(source, query);
+        Catalog chunk = readUltranx(asked, query);
         if (chunk.items.empty())
         {
             if (page == 0)
@@ -1122,14 +1142,7 @@ Catalog fetch(const Source& source, const Query& query)
     // A linked console proves itself with its own serial and device id, unless
     // the source already carries an account's token: one Authorization header
     // is a request, two are a 400
-    Source asked = source;
-    bool authorized = false;
-    for (const std::string& header : asked.headers)
-        authorized |= header.compare(0, 14, "Authorization:") == 0;
-    if (!authorized)
-        if (const std::string device = relay::console::deviceHeaderFor(relay::http::host(source.url));
-            !device.empty())
-            asked.headers.push_back(device);
+    Source asked = withIdentity(source);
 
     // A game's page on the site: what DBI takes, and what the site's own
     // download buttons point at

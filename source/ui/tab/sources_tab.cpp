@@ -1231,15 +1231,20 @@ class CatalogView : public aurore::Box
         int section = this->source.addSection(header);
 
         // A catalogue you cannot download from is only half of it: say so at
-        // the top, where it is seen
+        // the top, where it is seen — and when the site refused the console
+        // itself with a 401, say what it wanted
+        const bool refused = this->error.find("401") != std::string::npos ||
+                             this->error.find("403") != std::string::npos;
         const bool needsSignIn = this->source_.url.find("ultranx") != std::string::npos &&
-                                 !this->source_.headers.size() &&
-                                 !this->signedIn;
+                                 this->source_.headers.empty() && (!this->signedIn || refused);
         if (needsSignIn)
         {
             Row sign;
-            sign.title   = "Sign in to download…";
-            sign.detail  = "Downloads belong to your account";
+            sign.title = refused ? "Sign in to this catalogue…" : "Sign in to download…";
+
+            const std::string problem = relay::console::deviceHeaderProblem(this->source_.url);
+            sign.detail = refused && !problem.empty() ? "This console cannot identify itself: " + problem
+                                                      : "Listings and downloads belong to your account";
             sign.payload = ROW_SIGNIN;
             sign.opens   = true;
             this->source.add(section, sign);

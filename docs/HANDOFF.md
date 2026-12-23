@@ -108,6 +108,11 @@ The `.nro` goes in `switch/` on the card.
   the streaming attempt, never before.
 - **Never touch keys or the console's NAND.** SD only. Keys are read, never
   copied or committed.
+- **The whole-catalogue read skipped the console's identity.** `fetch()` put
+  the `Authorization: DeviceID …` header on a source, `catalogue()` called
+  `readUltranx()` directly and sent nothing, so dbi.ultranx.ru answered 401
+  to every catalogue and to "Find updates". Both now go through
+  `withIdentity()`, which is the only place that header is decided.
 
 ## Testing
 
