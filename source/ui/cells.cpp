@@ -532,6 +532,61 @@ void Bar::draw(NVGcontext* vg, float x, float y, float width, float height, auro
     nvgFill(vg);
 }
 
+LetterTile::LetterTile()
+{
+    this->setGrow(1);
+}
+
+void LetterTile::set(const std::string& name)
+{
+    // The first thing in the name that is not a space: "The Legend…" is T
+    std::string found;
+    for (char c : name)
+    {
+        const unsigned char letter = static_cast<unsigned char>(c);
+        if (std::isalnum(letter))
+        {
+            found = std::string(1, static_cast<char>(std::toupper(letter)));
+            break;
+        }
+    }
+    this->letter = found.empty() ? "?" : found;
+
+    // A colour of its own, the same one every time the title is looked at
+    unsigned long hash = 5381;
+    for (unsigned char c : name)
+        hash = hash * 33ul + c;
+    this->shade = static_cast<int>(hash % 6);
+
+    this->invalidate();
+}
+
+void LetterTile::draw(NVGcontext* vg, float x, float y, float width, float height, aurore::Style style,
+    aurore::FrameContext* ctx)
+{
+    // Six quiet tiles, the console's own habit for what has no picture
+    static const NVGcolor shades[] = {
+        nvgRGB(0x1E, 0x3A, 0x3A), nvgRGB(0x24, 0x2F, 0x45), nvgRGB(0x33, 0x2B, 0x42),
+        nvgRGB(0x3A, 0x33, 0x22), nvgRGB(0x3C, 0x27, 0x2A), nvgRGB(0x25, 0x38, 0x2B),
+    };
+    const float radius = std::min(width, height) * 0.16f;
+    const int index    = this->shade < 0 || this->shade > 5 ? 0 : this->shade;
+
+    nvgBeginPath(vg);
+    nvgRoundedRect(vg, x, y, width, height, radius);
+    nvgFillColor(vg, shades[index]);
+    nvgFill(vg);
+
+    // The letter, in the accent's own family so the shelf still reads as ours
+    NVGcolor ink = ctx->theme.getColor("aurore/accent");
+    ink.a        = 0.85f;
+    nvgFontFaceId(vg, aurore::Application::getDefaultFont());
+    nvgFontSize(vg, std::min(width, height) * 0.46f);
+    nvgTextAlign(vg, NVG_ALIGN_CENTER | NVG_ALIGN_MIDDLE);
+    nvgFillColor(vg, ink);
+    nvgText(vg, x + width / 2.0f, y + height / 2.0f, this->letter.c_str(), nullptr);
+}
+
 Ring::Ring()
 {
     this->setWidth(aurore::dp(104));

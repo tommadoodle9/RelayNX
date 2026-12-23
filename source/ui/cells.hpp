@@ -175,6 +175,24 @@ class Bar : public aurore::View
     float fraction = 0.0f;
 };
 
+/// The art a title without a cover gets: its first letter on a tile of its
+/// own colour, so a shelf of games is never a shelf of holes.
+class LetterTile : public aurore::View
+{
+  public:
+    LetterTile();
+
+    /// What the tile is for: the letter, and the colour it is drawn in, both
+    /// come from the name.
+    void set(const std::string& name);
+    void draw(NVGcontext* vg, float x, float y, float width, float height, aurore::Style style,
+        aurore::FrameContext* ctx) override;
+
+  private:
+    std::string letter = "?";
+    int shade          = 0;
+};
+
 /// A ring filled by how far one task is (0 to 1), its share written in the
 /// middle of it: how much is left, at a glance, in one place.
 class Ring : public aurore::View

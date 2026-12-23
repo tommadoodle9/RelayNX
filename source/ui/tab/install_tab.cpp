@@ -177,6 +177,14 @@ class PackagePage : public aurore::Box
         this->cover->setVisibility(aurore::Visibility::GONE);
         top->addView(this->cover);
 
+        this->letter = new LetterTile();
+        this->letter->setGrow(0);
+        this->letter->setWidth(aurore::dp(196));
+        this->letter->setHeight(aurore::dp(196));
+        this->letter->setShrink(0);
+        this->letter->set(titleOf(this->item));
+        top->addView(this->letter);
+
         auto* about = new aurore::Box(aurore::Axis::COLUMN);
         about->setGrow(1);
         about->setWidth(0);
@@ -332,6 +340,7 @@ class PackagePage : public aurore::Box
         {
             this->cover->setImageFromRGBA(art.data(), covers::SIZE, covers::SIZE);
             this->cover->setVisibility(aurore::Visibility::VISIBLE);
+            this->letter->setVisibility(aurore::Visibility::GONE);
         }
 
         std::string name = titleOf(this->item);
@@ -463,6 +472,7 @@ class PackagePage : public aurore::Box
     std::function<void()> refresh;
 
     aurore::Image* cover  = nullptr;
+    LetterTile* letter     = nullptr;
     aurore::Label* title  = nullptr;
     aurore::Label* facts  = nullptr;
     aurore::Label* what   = nullptr;

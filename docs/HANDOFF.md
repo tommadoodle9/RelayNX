@@ -121,7 +121,7 @@ cancel, changed file). It must stay green.
 
 ## To be continued — the UI list
 
-Status: **1-14 and 12 done**. Work down in this order, shipping a build after
+Status: **1-15 and 12 done**. Work down in this order, shipping a build after
 each.
 
 1. ~~Title page instead of a dialog — cover, version, size, where it lives, DLC
@@ -155,7 +155,8 @@ each.
     **done** — `Row::tone` and the theme's `relay/ok|warn|bad` inks. The
     library's amber comes from `cache/updates.tsv`, written by Console's
     "Find updates": it says what the last check found, not what is true now.
-15. Placeholder art for titles without a cover (lettered tile)
+15. ~~Placeholder art for titles without a cover (lettered tile)~~ **done**
+    (`LetterTile`, cells.cpp: the library's tiles and a package's page)
 16. Console-style focus: bright outline, slight scale on the selected cover
 17. Transitions between tabs and pages
 18. Y for options on a cover (install, inspect, backlog)

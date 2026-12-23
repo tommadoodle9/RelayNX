@@ -139,6 +139,10 @@ class TitleTile : public aurore::RecyclingGridItem
         this->picture->setGrow(1);
         this->addView(this->picture);
 
+        this->letter = new LetterTile();
+        this->letter->setVisibility(aurore::Visibility::GONE);
+        this->addView(this->letter);
+
         this->name = new aurore::Label();
         this->name->setFontSize(17);
         this->name->setSingleLine(true);
@@ -162,10 +166,16 @@ class TitleTile : public aurore::RecyclingGridItem
                                                    : verdict.tone == Tone::Warn ? "relay/warn"
                                                                                 : "relay/ok");
 
-        if (title.iconPath.empty())
-            this->picture->clear();
-        else
+        const bool hasIcon = !title.iconPath.empty();
+        this->picture->setVisibility(hasIcon ? aurore::Visibility::VISIBLE : aurore::Visibility::GONE);
+        this->letter->setVisibility(hasIcon ? aurore::Visibility::GONE : aurore::Visibility::VISIBLE);
+        if (hasIcon)
             this->picture->setImageFromFileAsync(title.iconPath);
+        else
+        {
+            this->picture->clear();
+            this->letter->set(title.name);
+        }
     }
 
     void prepareForReuse() override
@@ -177,6 +187,7 @@ class TitleTile : public aurore::RecyclingGridItem
 
   private:
     aurore::Image* picture = nullptr;
+    LetterTile* letter     = nullptr;
     aurore::Label* name    = nullptr;
     aurore::Label* badge   = nullptr;
 };
