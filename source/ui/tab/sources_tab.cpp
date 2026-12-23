@@ -57,6 +57,8 @@ std::string adapterLabel(const std::string& adapter)
 
 SourcesTab::SourcesTab()
 {
+    this->addView(pageHeader("Sources", "Where the catalogues are read from"));
+
     this->status = new aurore::Label();
     this->status->setFontSize(20);
     this->status->setMarginLeft(24);

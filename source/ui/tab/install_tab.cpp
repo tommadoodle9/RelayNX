@@ -45,6 +45,8 @@ std::string kindLine(const package::Package& item)
 
 InstallTab::InstallTab()
 {
+    this->addView(pageHeader("Install", "Packages on the card, and anything behind a link"));
+
     this->status = new aurore::Label();
     this->status->setId("relay/status");
     this->status->setFontSize(20);

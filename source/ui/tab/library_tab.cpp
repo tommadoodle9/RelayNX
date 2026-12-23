@@ -90,6 +90,8 @@ std::string versionLine(const titles::Title& title)
 
 LibraryTab::LibraryTab()
 {
+    this->addView(pageHeader("Library", "Every application on this console"));
+
     this->status = new aurore::Label();
     this->status->setFontSize(20);
     this->status->setMarginLeft(24);

@@ -113,6 +113,9 @@ void notify(const std::string& title, const std::string& text);
 
 /// A success, said and gone: a strip that needs no button.
 void toast(const std::string& text);
+
+/// A page's heading: its name large, a line under it in the console's voice.
+aurore::View* pageHeader(const std::string& title, const std::string& detail);
 /// A question with "Cancel" and `yes`.
 void confirm(const std::string& title, const std::string& text, const std::string& yes, std::function<void()> onYes);
 /// A dialog that stays open while work runs: give it a line as it moves, and

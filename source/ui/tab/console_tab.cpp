@@ -33,6 +33,8 @@ constexpr int CRASH_ROW   = 4;
 
 ConsoleTab::ConsoleTab()
 {
+    this->addView(pageHeader("Console", "What this console is, and whether what it holds is whole"));
+
     this->status = new aurore::Label();
     this->status->setFontSize(20);
     this->status->setMarginLeft(24);

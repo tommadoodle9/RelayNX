@@ -20,6 +20,8 @@ constexpr int CARD_BACKUP  = 1;
 
 SavesTab::SavesTab()
 {
+    this->addView(pageHeader("Saves", "What the console holds, and what the card has kept"));
+
     this->status = new aurore::Label();
     this->status->setFontSize(20);
     this->status->setMarginLeft(24);

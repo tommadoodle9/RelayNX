@@ -307,6 +307,37 @@ aurore::RecyclerFrame* makeList(ListSource* source)
     return list;
 }
 
+aurore::View* pageHeader(const std::string& title, const std::string& detail)
+{
+    // The console gives every screen a name and a line under it; a page that
+    // starts with small grey text looks like a list that lost its heading
+    auto* box = new aurore::Box(aurore::Axis::COLUMN);
+    box->setGrow(0);
+    box->setMarginLeft(24);
+    box->setMarginRight(24);
+    box->setMarginTop(18);
+    box->setMarginBottom(10);
+
+    auto* heading = new aurore::Label();
+    heading->setFontSize(34);
+    heading->setText(title);
+    box->addView(heading);
+
+    if (!detail.empty())
+    {
+        auto* under = new aurore::Label();
+        under->setFontSize(19);
+        under->setMarginTop(2);
+        under->setText(detail);
+        NVGcolor quiet = aurore::Application::getTheme().getColor("aurore/text");
+        quiet.a        = 0.7f;
+        under->setTextColor(quiet);
+        box->addView(under);
+    }
+
+    return box;
+}
+
 void toast(const std::string& text)
 {
     // A success does not need a button: Cadran draws it, says it, and takes it
