@@ -10,6 +10,7 @@
 
 #include "core/config.hpp"
 #include "core/console.hpp"
+#include "core/covers.hpp"
 #include "core/package.hpp"
 #include "core/files.hpp"
 #include "core/http.hpp"
@@ -22,7 +23,9 @@
 #include <cmath>
 #include <cctype>
 #include <cstdio>
+#include <deque>
 #include <fstream>
+#include <map>
 
 namespace relay::ui
 {
@@ -124,6 +127,13 @@ aurore::RecyclerCell* ListSource::cellForRow(aurore::RecyclerFrame* recycler, au
 
     const Row& row = rows[static_cast<size_t>(index.row)];
 
+    if (!row.thumb.empty())
+    {
+        auto* covered = static_cast<TitleCell*>(recycler->dequeueReusableCell("relay/title"));
+        covered->setTitleRowWithCover(oneLine(row.title, 40), oneLine(row.detail, 60), row.badge, row.thumb);
+        return covered;
+    }
+
     if (!row.icon.empty())
     {
         auto* icon = static_cast<TitleCell*>(recycler->dequeueReusableCell("relay/title"));
@@ -191,6 +201,91 @@ void TitleCell::setTitleRow(const std::string& title, const std::string& detail,
         this->iconShown = iconPath;
         this->icon->setImageFromFileAsync(iconPath);
     }
+}
+
+namespace
+{
+
+/// The covers read for the lines on screen: a list of search results scrolls
+/// back over the same squares, and reading a quarter of a megabyte for each
+/// of them every time is the card's work for nothing
+std::map<std::string, std::shared_ptr<std::vector<unsigned char>>> keptCovers;
+std::deque<std::string> keptOrder;
+
+std::shared_ptr<std::vector<unsigned char>> coverOf(const std::string& titleId)
+{
+    const auto found = keptCovers.find(titleId);
+    if (found != keptCovers.end())
+        return found->second;
+
+    auto pixels = std::make_shared<std::vector<unsigned char>>();
+    if (!relay::covers::read(titleId, *pixels))
+        return nullptr;
+
+    keptCovers[titleId] = pixels;
+    keptOrder.push_back(titleId);
+    while (keptOrder.size() > 40)
+    {
+        keptCovers.erase(keptOrder.front());
+        keptOrder.pop_front();
+    }
+    return pixels;
+}
+
+} // namespace
+
+TitleCell::~TitleCell()
+{
+    *this->alive = false;
+}
+
+void TitleCell::setTitleRowWithCover(const std::string& title, const std::string& detail, const std::string& badge,
+    const std::string& titleId)
+{
+    if (this->title)
+        this->title->setText(title);
+    if (this->detail)
+        this->detail->setText(detail);
+    if (this->badge)
+        this->badge->setText(badge);
+
+    if (!this->icon)
+        return;
+
+    this->icon->setVisibility(aurore::Visibility::VISIBLE);
+    if (this->coverShown == titleId)
+        return; // already on it
+
+    this->coverShown = titleId;
+
+    const auto pixels = coverOf(titleId);
+    if (pixels && pixels->size() >= static_cast<size_t>(relay::covers::SIZE) * relay::covers::SIZE * 4)
+    {
+        this->icon->setImageFromRGBA(pixels->data(), relay::covers::SIZE, relay::covers::SIZE);
+        return;
+    }
+
+    // Not on the card yet: fetched and decoded off the frame, and shown only
+    // if this cell is still the one showing that title when it arrives
+    this->icon->clear();
+    const std::string art = relay::covers::artFor(titleId);
+    if (art.empty())
+        return;
+
+    auto alive = this->alive;
+    aurore::async([this, alive, titleId, art]()
+        {
+        std::vector<unsigned char> fetched;
+        if (!relay::covers::load(titleId, art, fetched))
+            return;
+        aurore::sync([this, alive, titleId, fetched = std::move(fetched)]()
+            {
+            if (!*alive || this->coverShown != titleId || !this->icon)
+                return;
+            keptCovers[titleId] = std::make_shared<std::vector<unsigned char>>(fetched);
+            this->icon->setImageFromRGBA(fetched.data(), relay::covers::SIZE, relay::covers::SIZE);
+            });
+        });
 }
 
 std::string TitleCell::getDefaultAccessibilityLabel()

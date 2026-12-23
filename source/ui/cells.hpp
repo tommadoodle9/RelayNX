@@ -29,6 +29,9 @@ struct Row
     bool opens = false;
     /// A picture for the line, when it has one (an application's icon)
     std::string icon;
+    /// A title id whose cover sits at the head of the line, when the cover is
+    /// kept on the card rather than an icon file
+    std::string thumb;
 };
 
 /// The rows of a tab, in the order it wants them, under section headers.
@@ -64,6 +67,12 @@ class TitleCell : public aurore::RecyclerCell
     TitleCell();
 
     void setTitleRow(const std::string& title, const std::string& detail, const std::string& badge, const std::string& iconPath);
+    /// The same line with a kept cover at its head, read from the card once
+    /// and kept in memory while the list is looked at.
+    void setTitleRowWithCover(const std::string& title, const std::string& detail, const std::string& badge,
+        const std::string& titleId);
+
+    ~TitleCell() override;
     static aurore::RecyclerCell* create();
 
     bool setBoundText(const std::string& text) override;
@@ -77,6 +86,9 @@ class TitleCell : public aurore::RecyclerCell
     aurore::Label* badge  = nullptr;
     aurore::Image* icon   = nullptr;
     std::string iconShown;
+    std::string coverShown;
+    /// A cover fetched off the frame comes back to a cell that may be gone
+    std::shared_ptr<bool> alive = std::make_shared<bool>(true);
 };
 
 /// A tab's screen: a column that keeps its content clear of the rail.

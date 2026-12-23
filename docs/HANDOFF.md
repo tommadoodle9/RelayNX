@@ -119,7 +119,7 @@ cancel, changed file). It must stay green.
 
 ## To be continued — the UI list
 
-Status: **1-6 and 12 done**. Work down in this order, shipping a build after
+Status: **1-8 and 12 done**. Work down in this order, shipping a build after
 each.
 
 1. ~~Title page instead of a dialog — cover, version, size, where it lives, DLC
@@ -132,8 +132,10 @@ each.
 5. ~~The app's own mark in the rail header and on a boot screen~~ **done**
 6. ~~Empty states that say what to do (packages folder, Sources tab)~~
    **done**
-7. One accent colour (the icon's teal) for selection, focus, progress, badges
-8. Search that remembers: recent searches, results with cover thumbnails
+7. ~~One accent colour (the icon's teal) for selection, focus, progress,
+   badges~~ **done** (`applyAccent()` in `app.cpp`)
+8. ~~Search that remembers: recent searches, results with cover thumbnails~~
+   **done** (`cache/searches.tsv`, and `Row::thumb` reads a kept cover)
 9. Grid density: compact and comfortable, remembered
 10. Footer hints per screen, chevrons on rows that open
 11. A wide cover image for the app (repo banner, boot screen)

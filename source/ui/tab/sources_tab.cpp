@@ -35,6 +35,45 @@ std::string lowerCase(std::string text)
     return text;
 }
 
+/// What was looked for last, newest first: a catalogue of two thousand
+/// titles is a place where the same word is typed more than once.
+std::vector<std::string> recentSearches(size_t limit = 6)
+{
+    std::vector<std::string> terms;
+    std::string text;
+    if (!relay::files::readFile(relay::paths::join(relay::paths::cacheDir(), "searches.tsv"), text))
+        return terms;
+
+    size_t at = 0;
+    while (at < text.size() && terms.size() < limit)
+    {
+        size_t end = text.find('\n', at);
+        if (end == std::string::npos)
+            end = text.size();
+        const std::string line = text.substr(at, end - at);
+        at                     = end + 1;
+        if (!line.empty())
+            terms.push_back(line);
+    }
+    return terms;
+}
+
+void rememberSearch(const std::string& term)
+{
+    if (term.empty())
+        return;
+
+    std::vector<std::string> terms = { term };
+    for (const std::string& older : recentSearches(8))
+        if (lowerCase(older) != lowerCase(term) && terms.size() < 8)
+            terms.push_back(older);
+
+    std::string text;
+    for (const std::string& one : terms)
+        text += one + "\n";
+    relay::files::writeFile(relay::paths::join(relay::paths::cacheDir(), "searches.tsv"), text);
+}
+
 std::string count(size_t n, const char* one, const char* many)
 {
     return std::to_string(n) + " " + (n == 1 ? one : many);
@@ -839,6 +878,7 @@ class CatalogView : public aurore::Box
                 [this](const std::string& text)
                 {
                     this->search = text;
+                    rememberSearch(text);
                     if (this->searchLabel)
                         this->searchLabel->setText(text.empty() ? "Search…" : text);
                     this->offset = 0;
@@ -1017,6 +1057,7 @@ class CatalogView : public aurore::Box
 
   private:
     static constexpr int ROW_SEARCH  = -2;
+    static constexpr int ROW_RECENT  = -8;
     static constexpr int ROW_NEXT    = -3;
     static constexpr int ROW_CLEAR   = -4;
     static constexpr int ROW_PREV    = -5;
@@ -1135,6 +1176,19 @@ class CatalogView : public aurore::Box
         search.opens   = true;
         this->source.add(section, search);
 
+        if (this->search.empty())
+        {
+            const std::vector<std::string> terms = recentSearches();
+            for (size_t i = 0; i < terms.size(); i++)
+            {
+                Row again;
+                again.title   = terms[i];
+                again.detail  = i == 0 ? "The last thing looked for" : "Looked for before";
+                again.payload = ROW_RECENT * 1000 - static_cast<int>(i);
+                this->source.add(section, again);
+            }
+        }
+
         if (!this->search.empty())
         {
             Row clear;
@@ -1175,6 +1229,12 @@ class CatalogView : public aurore::Box
             anyArt = !item.art.empty() || !relay::covers::artFor(item.titleId).empty();
         }
 
+        // What is looked for is listed rather than shown as covers: a result
+        // is a package, and its name, size and version are beside its cover
+        const bool coversBeside = anyArt;
+        if (!this->search.empty())
+            anyArt = false;
+
         if (this->grid)
         {
             if (anyArt)
@@ -1205,6 +1265,11 @@ class CatalogView : public aurore::Box
 
             row.badge   = item.size > 0 ? files::human(item.size) : (item.version.empty() ? "" : "v" + item.version);
             row.payload = static_cast<int>(this->matched[i]);
+
+            // A cover at the head of the line, when the card has one: the
+            // results bring them out, the way the home menu does
+            if (coversBeside && !item.titleId.empty())
+                row.thumb = item.titleId;
             row.opens   = true;
             this->source.add(section, row);
         }
@@ -1278,6 +1343,21 @@ class CatalogView : public aurore::Box
         if (row.payload == ROW_REFRESH)
         {
             this->fetch(true);
+            return;
+        }
+        if (row.payload / 1000 == ROW_RECENT)
+        {
+            const std::vector<std::string> terms = recentSearches();
+            const int index                      = -(row.payload % 1000);
+            if (index < 0 || static_cast<size_t>(index) >= terms.size())
+                return;
+
+            this->search = terms[static_cast<size_t>(index)];
+            rememberSearch(this->search);
+            if (this->searchLabel)
+                this->searchLabel->setText(this->search);
+            this->offset = 0;
+            this->filter();
             return;
         }
         if (row.payload < 0 || static_cast<size_t>(row.payload) >= this->all.size())
