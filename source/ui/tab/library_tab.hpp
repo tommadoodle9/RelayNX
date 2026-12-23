@@ -22,12 +22,18 @@ class LibraryTab : public Page
     void choose(int index);
     void addRow(int section, size_t index);
     void clean();
+    /// Covers, or the list with its sections and its clean-up
+    void applyView();
+    void toggleView();
 
     ListSource source;
     aurore::RecyclerFrame* list   = nullptr;
+    aurore::RecyclingGrid* grid   = nullptr;
+    aurore::Button* toggle        = nullptr;
     aurore::Label* status         = nullptr;
     std::vector<titles::Title> items;
     bool loading = false;
+    bool covers  = true;
 };
 
 } // namespace relay::ui

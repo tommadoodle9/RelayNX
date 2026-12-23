@@ -74,8 +74,10 @@ The `.nro` goes in `switch/` on the card.
   `toast()`, `pageHeader()`, and the download pipeline (`download()`). The
   rate is fed where bytes are counted — the file route; the streaming install
   reports per content, so its ring moves and its rate line stays empty.
-- `source/ui/tab/*.cpp` — Install (packages on the card), Library (installed
-  titles, Start/Inspect/Remove), Files, Saves, Sources (catalogue grid),
+- `source/ui/tab/*.cpp` — Install (packages on the card, each opening its own
+  page), Library (a grid of the console's own icons with the version and the
+  size under each, a list with Start/Inspect/Remove behind "Show as rows"),
+  Files, Saves, Sources (catalogue grid),
   Console (firmware/storage/network, check, verify, find updates, self-update,
   crash reports).
 - `source/app.cpp` — services, log file, speed report, record repair.
@@ -111,7 +113,7 @@ cancel, changed file). It must stay green.
 
 ## To be continued — the UI list
 
-Status: **1, 2, 3 and 12 done**. Work down in this order, shipping a build after
+Status: **1, 2, 3, 4 and 12 done**. Work down in this order, shipping a build after
 each.
 
 1. ~~Title page instead of a dialog — cover, version, size, where it lives, DLC
@@ -119,7 +121,8 @@ each.
 2. ~~Toasts for successes~~ **done**
 3. ~~Progress ring with rate, time remaining, thirty-second sparkline~~
    **done**
-4. Library as a grid of covers with version/size badges, rows on request
+4. ~~Library as a grid of covers with version/size badges, rows on request~~
+   **done**
 5. The app's own mark in the rail header and on a boot screen
 6. Empty states that say what to do (packages folder, Sources tab)
 7. One accent colour (the icon's teal) for selection, focus, progress, badges

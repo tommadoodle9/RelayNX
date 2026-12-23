@@ -7,6 +7,8 @@
 #include "core/files.hpp"
 #include "core/install.hpp"
 
+#include <aurore/cadran/ui/cadran_kit.hpp>
+
 #include <cstdio>
 #include <cstring>
 
@@ -86,6 +88,89 @@ std::string versionLine(const titles::Title& title)
     return line;
 }
 
+/// A game on the home menu: its own icon, its name, and what version of it
+/// is on the card and how much room it takes.
+class TitleTile : public aurore::RecyclingGridItem
+{
+  public:
+    TitleTile()
+    {
+        this->setAxis(aurore::Axis::COLUMN);
+        this->setAlignItems(aurore::AlignItems::STRETCH);
+
+        this->picture = new aurore::Image();
+        this->picture->setScalingType(aurore::ImageScalingType::FILL);
+        this->picture->setCornerRadius(aurore::dp(14));
+        this->picture->setGrow(1);
+        this->addView(this->picture);
+
+        this->name = new aurore::Label();
+        this->name->setFontSize(17);
+        this->name->setSingleLine(true);
+        this->name->setHorizontalAlign(aurore::HorizontalAlign::CENTER);
+        this->name->setMarginTop(aurore::dp(7));
+        this->addView(this->name);
+
+        this->badge = new aurore::Label();
+        this->badge->setFontSize(15);
+        this->badge->setSingleLine(true);
+        this->badge->setHorizontalAlign(aurore::HorizontalAlign::CENTER);
+        NVGcolor quiet = aurore::Application::getTheme().getColor("aurore/text");
+        quiet.a        = 0.65f;
+        this->badge->setTextColor(quiet);
+        this->addView(this->badge);
+    }
+
+    void show(const titles::Title& title)
+    {
+        this->name->setText(title.name);
+        this->badge->setText(versionLine(title));
+
+        if (title.iconPath.empty())
+            this->picture->clear();
+        else
+            this->picture->setImageFromFileAsync(title.iconPath);
+    }
+
+    void prepareForReuse() override
+    {
+        this->picture->clear();
+        this->name->setText("");
+        this->badge->setText("");
+    }
+
+  private:
+    aurore::Image* picture = nullptr;
+    aurore::Label* name    = nullptr;
+    aurore::Label* badge   = nullptr;
+};
+
+/// What the grid shows: the applications, in the order the console lists them.
+class TitleTiles : public aurore::RecyclingGridDataSource
+{
+  public:
+    std::vector<titles::Title>* items = nullptr;
+    std::function<void(size_t)> onOpen;
+
+    size_t getItemCount() override { return this->items ? this->items->size() : 0; }
+
+    aurore::RecyclingGridItem* cellForRow(aurore::RecyclingView* recycler, size_t index) override
+    {
+        auto* cell = dynamic_cast<TitleTile*>(recycler->dequeueReusableCell("relay/title-tile"));
+        if (!cell || !this->items || index >= this->items->size())
+            return cell;
+
+        cell->show((*this->items)[index]);
+        return cell;
+    }
+
+    void onItemSelected(aurore::View*, size_t index) override
+    {
+        if (this->onOpen)
+            this->onOpen(index);
+    }
+};
+
 } // namespace
 
 LibraryTab::LibraryTab()
@@ -100,8 +185,46 @@ LibraryTab::LibraryTab()
     this->status->setText("Reading the console…");
     this->addView(this->status);
 
+    // The two ways of looking at the same library: the covers, as the home
+    // menu has them, and the list with its sections and its clean-up
+    {
+        auto* bar = new aurore::Box(aurore::Axis::ROW);
+        bar->setGrow(0);
+        bar->setJustifyContent(aurore::JustifyContent::FLEX_END);
+        bar->setMarginRight(aurore::dp(20));
+        bar->setMarginBottom(aurore::dp(6));
+
+        this->toggle = new aurore::Button();
+        this->toggle->setText("Show as rows");
+        this->toggle->setFontSize(18);
+        this->toggle->registerClickAction([this](aurore::View*)
+            {
+            this->toggleView();
+            return true; });
+        cadran::kit::fit_button(this->toggle);
+        bar->addView(this->toggle);
+        this->addView(bar);
+    }
+
+    this->grid = new aurore::RecyclingGrid();
+    this->grid->setSpanCount(5);
+    this->grid->setItemHeight(aurore::dp(228));
+    this->grid->setItemSpace(aurore::dp(16));
+    this->grid->setPadding(aurore::dp(6), aurore::dp(20), aurore::dp(20), aurore::dp(20));
+    this->grid->setGrow(1);
+    this->grid->registerCell("relay/title-tile", []() -> aurore::RecyclingGridItem* { return new TitleTile(); });
+    {
+        auto* tiles   = new TitleTiles();
+        tiles->items  = &this->items;
+        tiles->onOpen = [this](size_t index) { this->choose(static_cast<int>(index)); };
+        this->grid->setDataSource(tiles, true);
+    }
+    this->addView(this->grid);
+
     this->list = makeList(&this->source);
     this->addView(this->list);
+
+    this->applyView();
 
     {
         const Platform info = platform();
@@ -153,6 +276,7 @@ void LibraryTab::reload()
             {
                 this->status->setText("No applications on the console");
                 this->list->reloadData();
+                this->grid->reloadData();
                 return;
             }
 
@@ -201,7 +325,8 @@ void LibraryTab::reload()
             }
 
             this->status->setText("Relay NX   ·   " + std::to_string(this->items.size()) + " applications");
-            this->list->reloadData(); });
+            this->list->reloadData();
+            this->grid->reloadData(); });
     });
 }
 
@@ -245,6 +370,32 @@ void LibraryTab::clean()
                     this->reload(); });
                 });
         });
+}
+
+void LibraryTab::applyView()
+{
+    if (!this->grid || !this->list)
+        return;
+
+    this->grid->setVisibility(this->covers ? aurore::Visibility::VISIBLE : aurore::Visibility::GONE);
+    this->list->setVisibility(this->covers ? aurore::Visibility::GONE : aurore::Visibility::VISIBLE);
+
+    if (this->toggle)
+    {
+        this->toggle->setText(this->covers ? "Show as rows" : "Show as covers");
+        cadran::kit::fit_button(this->toggle);
+    }
+}
+
+void LibraryTab::toggleView()
+{
+    this->covers = !this->covers;
+    this->applyView();
+
+    // The view that was just shown takes the focus, so the way back is not a
+    // stick's worth of presses away
+    aurore::Application::giveFocus(this->covers ? static_cast<aurore::View*>(this->grid)
+                                                : static_cast<aurore::View*>(this->list));
 }
 
 void LibraryTab::addRow(int section, size_t index)
