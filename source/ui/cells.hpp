@@ -205,8 +205,15 @@ class ProgressDialog : public aurore::Dialog
 
     /// Whatever is running should stop when it next can: the download aborts,
     /// an install in progress is allowed to finish (half a title is worse).
-    std::atomic<bool> cancelled { false };
+    /// The work holds its own copy of this, so it survives the dialog being
+    /// put away — and the dialog writes into it, not into a flag of its own.
+    std::shared_ptr<std::atomic<bool>> cancel = std::make_shared<std::atomic<bool>>(false);
+    /// Whether the dialog is still on screen. The work checks it before it
+    /// writes anything here: hidden, the job goes on without a dialog.
+    std::shared_ptr<bool> alive = std::make_shared<bool>(true);
     bool askedToStop = false;
+
+    ~ProgressDialog() override;
 
   private:
     aurore::Label* stageLabel = nullptr;
@@ -223,6 +230,37 @@ class ProgressDialog : public aurore::Dialog
     std::chrono::steady_clock::time_point sampledAt;
     bool sampled = false;
 };
+/// What the work says about itself, from its own thread: the job's own record,
+/// which the rail's card reads from any tab, and the dialog while it is open.
+void say(ProgressDialog* dialog, const std::shared_ptr<bool>& alive, const std::string& line);
+void sayStage(ProgressDialog* dialog, const std::shared_ptr<bool>& alive, const std::string& label, float from,
+    float to);
+void sayProgress(ProgressDialog* dialog, const std::shared_ptr<bool>& alive, float fraction);
+void sayTransfer(ProgressDialog* dialog, const std::shared_ptr<bool>& alive, uint64_t done, uint64_t total,
+    double rate);
+
+/// The job in hand, in the rail's foot: what is being installed, how far, and
+/// how fast, on whatever tab is open. Pressing it goes to the job.
+class JobCard : public aurore::Box
+{
+  public:
+    JobCard();
+    /// What the job is doing now. Called each frame; it says nothing new
+    /// unless there is something new to say.
+    void refresh();
+    /// Where it goes: the tab the job belongs to.
+    std::function<void()> onOpen;
+
+  private:
+    aurore::Label* title = nullptr;
+    aurore::Label* stage = nullptr;
+    aurore::Label* facts = nullptr;
+    Bar* bar             = nullptr;
+    std::string titleShown;
+    std::string stageShown;
+    std::string factsShown;
+};
+
 /// The console's password keyboard, for a sign-in.
 void askPassword(const std::string& header, const std::string& sub, std::function<void(const std::string&)> onText);
 

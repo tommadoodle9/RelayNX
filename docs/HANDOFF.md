@@ -80,6 +80,8 @@ The `.nro` goes in `switch/` on the card.
   Files, Saves, Sources (catalogue grid),
   Console (firmware/storage/network, check, verify, find updates, self-update,
   crash reports).
+- `source/core/job.cpp` — the job in hand (what, how far, how fast), written
+  by the work from its own thread and read by the rail's card.
 - `source/app.cpp` — services, log file, speed report, record repair. The
   window opens on the mark (`SplashActivity`) while the card is read for
   covers and the speed report is written, held for 700 ms so it does not
@@ -119,7 +121,7 @@ cancel, changed file). It must stay green.
 
 ## To be continued — the UI list
 
-Status: **1-11 and 12 done**. Work down in this order, shipping a build after
+Status: **1-13 and 12 done**. Work down in this order, shipping a build after
 each.
 
 1. ~~Title page instead of a dialog — cover, version, size, where it lives, DLC
@@ -143,7 +145,12 @@ each.
 11. ~~A wide cover image for the app (repo banner, boot screen)~~ **done**
     (`resources/img/banner.png`, drawn by `tools/make_banner.py`)
 12. ~~Per-tab headers~~ **done**
-13. Live job card in the rail footer (current install and rate, from any tab)
+13. ~~Live job card in the rail footer (current install and rate, from any
+    tab)~~ **done** — `source/core/job.cpp` holds the job; `ProgressDialog`
+    has a Hide button, after which the work carries on and the card in the
+    rail's foot says how it is going (press it to go to Install). The dialog
+    is never written to once it is hidden: the work holds its own `alive` and
+    its own cancel flag.
 14. Colour-coded states: green installed, amber update, red broken
 15. Placeholder art for titles without a cover (lettered tile)
 16. Console-style focus: bright outline, slight scale on the selected cover

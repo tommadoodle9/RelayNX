@@ -69,6 +69,28 @@ void MainActivity::onContentAvailable()
         watching = true;
         aurore::Application::getGlobalFocusChangeEvent()->subscribe(markMainFrame);
     }
+
+    // The job in hand, in the foot of the rail: what is being installed and
+    // how fast, on whatever tab is open, pressable to go to it
+    if (auto* frame = dynamic_cast<aurore::AppletFrame*>(this->getContentView()))
+    {
+        auto* card = new JobCard();
+        card->setId("relay/job");
+        card->onOpen = [this]()
+        {
+            if (auto* tabs = dynamic_cast<aurore::TabFrame*>(this->getView("relay/tabs")))
+                tabs->focusTab(0);
+        };
+        card->setPositionType(aurore::PositionType::ABSOLUTE);
+        card->setPositionLeft(aurore::dp(8));
+        card->setPositionBottom(aurore::dp(76));
+        frame->addView(card);
+
+        aurore::Application::getPostFrameEvent()->subscribe([frame]()
+            {
+            if (auto* found = dynamic_cast<JobCard*>(frame->getView("relay/job")))
+                found->refresh(); });
+    }
 }
 
 SplashActivity::SplashActivity()

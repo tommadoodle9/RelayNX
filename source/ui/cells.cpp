@@ -15,6 +15,7 @@
 #include "core/files.hpp"
 #include "core/http.hpp"
 #include "core/install.hpp"
+#include "core/job.hpp"
 #include "core/package.hpp"
 #include "core/sources.hpp"
 
@@ -709,6 +710,16 @@ ProgressDialog::ProgressDialog(const std::string& title)
     this->setCancelable(false);
     this->setDismissOnButtonClick(false);
 
+    // Put away, not stopped: the work carries on and the rail's card says
+    // how it is going. The job is told nothing by this — only the work knows
+    // when it is done
+    this->addButton("Hide", [this]()
+        {
+        if (!*this->alive)
+            return;
+        *this->alive = false;
+        this->close(); });
+
     this->addButton("Cancel", [this]()
         {
         // Asked in place, not with a second dialog: a button press used to
@@ -721,10 +732,15 @@ ProgressDialog::ProgressDialog(const std::string& title)
             return;
         }
 
-        this->cancelled = true;
+        this->cancel->store(true);
         if (this->detail)
             this->detail->setText("Cancelling…");
         });
+}
+
+ProgressDialog::~ProgressDialog()
+{
+    *this->alive = false;
 }
 
 void ProgressDialog::setStage(const std::string& label, float from, float to)
@@ -816,6 +832,132 @@ void ProgressDialog::setDetail(const std::string& text)
         this->detail->setText(text);
 }
 
+namespace
+{
+
+/// Everything the work tells the screen happens on the frame, and only while
+/// the dialog is still there: hidden, the job's own record is all there is
+template <typename Work>
+void onFrame(ProgressDialog* dialog, const std::shared_ptr<bool>& alive, Work work)
+{
+    aurore::sync([dialog, alive, work]()
+        {
+        if (alive && !*alive)
+            return;
+        if (dialog)
+            work(*dialog);
+        });
+}
+
+} // namespace
+
+void say(ProgressDialog* dialog, const std::shared_ptr<bool>& alive, const std::string& line)
+{
+    relay::job::staged(line);
+    onFrame(dialog, alive, [&line](ProgressDialog& view) { view.setDetail(line); });
+}
+
+void sayStage(ProgressDialog* dialog, const std::shared_ptr<bool>& alive, const std::string& label, float from,
+    float to)
+{
+    relay::job::staged(label);
+    onFrame(dialog, alive, [&label, from, to](ProgressDialog& view) { view.setStage(label, from, to); });
+}
+
+void sayProgress(ProgressDialog* dialog, const std::shared_ptr<bool>& alive, float fraction)
+{
+    relay::job::progress(fraction);
+    onFrame(dialog, alive, [fraction](ProgressDialog& view) { view.setStageFraction(fraction); });
+}
+
+void sayTransfer(ProgressDialog* dialog, const std::shared_ptr<bool>& alive, uint64_t done, uint64_t total,
+    double rate)
+{
+    const float fraction = total > 0 ? static_cast<float>(static_cast<double>(done) / static_cast<double>(total)) : 0.0f;
+    relay::job::progress(fraction, rate, done, total);
+    onFrame(dialog, alive, [done, total, rate](ProgressDialog& view) { view.setTransfer(done, total, rate); });
+}
+
+JobCard::JobCard()
+{
+    this->setAxis(aurore::Axis::COLUMN);
+    this->setGap(aurore::dp(3));
+    this->setPadding(aurore::dp(13), aurore::dp(15), aurore::dp(13), aurore::dp(15));
+    this->setCornerRadius(aurore::dp(14));
+    this->setWidth(aurore::dp(226));
+    this->setFocusable(true);
+    this->setVisibility(aurore::Visibility::GONE);
+    this->setThemeColor("backgroundColor", "aurore/highlight/background");
+
+    this->stage = new aurore::Label();
+    this->stage->setFontSize(14);
+    this->stage->setSingleLine(true);
+    this->stage->setThemeColor("textColor", "aurore/accent");
+    this->addView(this->stage);
+
+    this->title = new aurore::Label();
+    this->title->setFontSize(18);
+    this->title->setSingleLine(true);
+    this->addView(this->title);
+
+    this->bar = new Bar();
+    this->bar->setHeight(aurore::dp(6));
+    this->bar->setMarginTop(aurore::dp(5));
+    this->addView(this->bar);
+
+    this->facts = new aurore::Label();
+    this->facts->setFontSize(15);
+    this->facts->setSingleLine(true);
+    this->facts->setThemeColor("textColor", "aurore/text_secondary");
+    this->facts->setMarginTop(aurore::dp(2));
+    this->addView(this->facts);
+
+    this->registerClickAction([this](aurore::View*)
+        {
+        if (this->onOpen)
+            this->onOpen();
+        return true; });
+}
+
+void JobCard::refresh()
+{
+    const relay::job::State state = relay::job::current();
+
+    // Nothing running is nothing to say
+    if (!state.active)
+    {
+        if (this->getVisibility() != aurore::Visibility::GONE)
+            this->setVisibility(aurore::Visibility::GONE);
+        return;
+    }
+
+    if (this->getVisibility() != aurore::Visibility::VISIBLE)
+        this->setVisibility(aurore::Visibility::VISIBLE);
+
+    const std::string now = state.stage.empty() ? "Working" : state.stage;
+    if (now != this->stageShown)
+    {
+        this->stageShown = now;
+        this->stage->setText(now);
+    }
+    if (state.title != this->titleShown)
+    {
+        this->titleShown = state.title;
+        this->title->setText(state.title);
+    }
+
+    this->bar->setFraction(state.fraction);
+
+    std::string facts = std::to_string(static_cast<int>(state.fraction * 100.0f + 0.5f)) + "%";
+    if (state.rate > 1.0)
+        facts += "   ·   " + relay::files::humanRate(state.rate);
+    if (facts != this->factsShown)
+    {
+        this->factsShown = facts;
+        this->facts->setText(facts);
+    }
+}
+
 aurore::Dialog* working(const std::string& text)
 {
     auto* dialog = new aurore::Dialog(text);
@@ -872,36 +1014,20 @@ void keepSession(const std::string& url, const std::string& cookie)
 /// Installs a package that has just been downloaded: convert if it is an
 /// archive, write it in, and delete what is left over. The same steps the
 /// Install tab takes, so a download is a finished job rather than a file.
-void installDownloaded(const std::string& path, ProgressDialog* dialog,
+void installDownloaded(const std::string& path, ProgressDialog* dialog, const std::shared_ptr<bool>& alive,
     std::function<void(bool, std::string)> done)
 {
-    if (dialog)
-        dialog->setStage("Taking the package apart", 0.55f, 0.75f);
+    sayStage(dialog, alive, "Taking the package apart", 0.55f, 0.75f);
 
-    aurore::async([path, dialog, done]()
+    aurore::async([path, dialog, alive, done]()
         {
         std::string report = "package: " + relay::files::human(relay::files::size(path)) + "\n";
         std::string package = path;
 
-        auto explain = [dialog](const std::string& line)
-        {
-            aurore::sync([dialog, line]()
-                {
-                if (dialog)
-                    dialog->setDetail(line);
-                });
-        };
-        auto bar = [dialog](float value)
-        {
-            aurore::sync([dialog, value]()
-                {
-                if (dialog)
-                    dialog->setStageFraction(value);
-                });
-        };
+        auto explain = [dialog, alive](const std::string& line) { say(dialog, alive, line); };
+        auto bar     = [dialog, alive](float value) { sayProgress(dialog, alive, value); };
 
-        if (dialog)
-            aurore::sync([dialog]() { dialog->setStage("Installing", 0.55f, 1.0f); });
+        sayStage(dialog, alive, "Installing", 0.55f, 1.0f);
 
         // The contents come out of the package as they are written, so a
         // compressed download is installed where it lies: no unpacked copy, no
@@ -914,8 +1040,7 @@ void installDownloaded(const std::string& path, ProgressDialog* dialog,
         if (!installed.ok && relay::paths::extension(package) == "nsz")
         {
             report += "unpacking it first\n";
-            if (dialog)
-                aurore::sync([dialog]() { dialog->setStage("Taking the package apart", 0.55f, 0.75f); });
+            sayStage(dialog, alive, "Taking the package apart", 0.55f, 0.75f);
 
             relay::package::Converted made = relay::package::depack(package, explain, bar);
             report += std::string("convert: ") + (made.ok ? "ok" : made.error) + "\n";
@@ -927,10 +1052,14 @@ void installDownloaded(const std::string& path, ProgressDialog* dialog,
             }
         }
 
-        aurore::sync([dialog, report, installed, path, package, done]()
+        relay::job::finished();
+        aurore::sync([dialog, alive, report, installed, path, package, done]()
             {
-            if (dialog)
+            if (alive && *alive)
+            {
+                *alive = false;
                 dialog->close();
+            }
             relay::files::writeFile(relay::paths::join(relay::paths::logsDir(), "install.txt"), report);
 
             if (installed.ok)
@@ -1025,10 +1154,16 @@ void download(const std::string& url, const std::string& suggested, uint64_t siz
         // Two bars: the download's own, and the whole of it — fetch, take
         // apart, install — so it is clear how much of the job is left
         auto* dialog = new ProgressDialog(name);
+        dialog->cancel = cancel;
         dialog->setStage(headers.empty() ? "Downloading" : "Downloading with your session", 0.0f, 0.55f);
         dialog->open();
 
-        aurore::async([url, target, name, size, onDone, cancel, headers, dialog, again, partial, note, resume,
+        // What is written into it while it is open, and what goes on without
+        // it once it is put away
+        const std::shared_ptr<bool> alive = dialog->alive;
+        relay::job::started(name);
+
+        aurore::async([url, target, name, size, onDone, cancel, headers, dialog, alive, again, partial, note, resume,
                           cardHoldsBigFiles]()
             {
             relay::app::keepAwake(true);
@@ -1050,10 +1185,14 @@ void download(const std::string& url, const std::string& suggested, uint64_t siz
                     if (relay::install::allContentsPresent(ids))
                     {
                         relay::app::keepAwake(false);
-                        aurore::sync([dialog, name, onDone]()
+                        relay::job::finished();
+                        aurore::sync([dialog, alive, name, onDone]()
                             {
-                            if (dialog)
+                            if (*alive)
+                            {
+                                *alive = false;
                                 dialog->close();
+                            }
                             notify(name, "Every content of this package is already installed, so nothing "
                                          "was downloaded.");
                             if (onDone)
@@ -1068,39 +1207,23 @@ void download(const std::string& url, const std::string& suggested, uint64_t siz
             // afterwards. The contents stream from the server into the console's
             // own storage, which is one pass where the file route takes five
             {
-                if (dialog)
-                    aurore::sync([dialog]() { dialog->setStage("Installing as it arrives", 0.0f, 1.0f); });
+                sayStage(dialog, alive, "Installing as it arrives", 0.0f, 1.0f);
 
                 // A shop that drops a range in the middle is not a reason to
                 // give up on the title: one more go, after a breath
                 auto streamOnce = [&]()
                 {
                     return relay::install::installFromUrl(url, headers,
-                        [dialog](const std::string& line)
-                        {
-                            aurore::sync([dialog, line]()
-                                {
-                                if (dialog)
-                                    dialog->setDetail(line);
-                                });
-                        },
+                        [dialog, alive](const std::string& line) { say(dialog, alive, line); },
                         true,
-                        [dialog](float value)
-                        {
-                            aurore::sync([dialog, value]()
-                                {
-                                if (dialog)
-                                    dialog->setStageFraction(value);
-                                });
-                        });
+                        [dialog, alive](float value) { sayProgress(dialog, alive, value); });
                 };
 
                 relay::install::Installed streamed = streamOnce();
                 if (!streamed.ok)
                 {
                     std::this_thread::sleep_for(std::chrono::seconds(3));
-                    if (dialog)
-                        aurore::sync([dialog]() { dialog->setStage("Trying that again", 0.0f, 1.0f); });
+                    sayStage(dialog, alive, "Trying that again", 0.0f, 1.0f);
                     streamed = streamOnce();
                 }
 
@@ -1111,10 +1234,14 @@ void download(const std::string& url, const std::string& suggested, uint64_t siz
                 if (streamed.ok)
                 {
                     relay::app::keepAwake(false);
-                    aurore::sync([dialog, name, onDone, streamed]()
+                    relay::job::finished();
+                    aurore::sync([dialog, alive, name, onDone, streamed]()
                         {
-                        if (dialog)
+                        if (*alive)
+                        {
+                            *alive = false;
                             dialog->close();
+                        }
                         notify(name, "Installed with " + std::to_string(streamed.registered) +
                                          " contents as it arrived — nothing was written to the card but the "
                                          "contents themselves.");
@@ -1125,10 +1252,10 @@ void download(const std::string& url, const std::string& suggested, uint64_t siz
                 }
             }
             std::string lastLine;
-            auto progress = [dialog, name, cancel, &lastLine](const http::Progress& state)
+            auto progress = [dialog, alive, name, cancel, &lastLine](const http::Progress& state)
             {
-                if (dialog->cancelled)
-                    cancel->store(true);
+                if (cancel->load())
+                    return;
 
                 // The bytes alone are what the ring says; the line under it
                 // is what a person reads
@@ -1141,11 +1268,8 @@ void download(const std::string& url, const std::string& suggested, uint64_t siz
                 if (line != lastLine)
                 {
                     lastLine = line;
-                    aurore::sync([dialog, line, state]()
-                        {
-                        dialog->setDetail(line);
-                        dialog->setTransfer(state.done, state.total, state.rate);
-                        });
+                    say(dialog, alive, line);
+                    sayTransfer(dialog, alive, state.done, state.total, state.rate);
                 }
             };
 
@@ -1162,10 +1286,14 @@ void download(const std::string& url, const std::string& suggested, uint64_t siz
             if (size > 4294967295ull - 1 && !cardHoldsBigFiles)
             {
                 relay::app::keepAwake(false);
-                aurore::sync([dialog, name, onDone]()
+                relay::job::finished();
+                aurore::sync([dialog, alive, name, onDone]()
                     {
-                    if (dialog)
+                    if (*alive)
+                    {
+                        *alive = false;
                         dialog->close();
+                    }
                     notify("The card cannot hold the file",
                         name + "\n\nInstalling it as it arrives did not finish, and this card cannot hold a "
                                "single file that size — FAT32 stops at 4 GB. An exFAT card takes it. The "
@@ -1225,12 +1353,17 @@ void download(const std::string& url, const std::string& suggested, uint64_t siz
                 }
             }
 
-            aurore::sync([url, target, name, onDone, result, headers, dialog, again, partial, note]()
+            aurore::sync([url, target, name, onDone, result, headers, dialog, alive, cancel, again, partial, note]()
                 {
-                if (dialog->cancelled && !result.ok())
+                if (cancel->load() && !result.ok())
                 {
                     relay::app::keepAwake(false);
-                    dialog->close();
+                    relay::job::finished();
+                    if (*alive)
+                    {
+                        *alive = false;
+                        dialog->close();
+                    }
                     relay::files::remove(target);
                     notify("Cancelled", "Nothing was installed.");
                     if (onDone)
@@ -1242,7 +1375,7 @@ void download(const std::string& url, const std::string& suggested, uint64_t siz
                 {
                     // One tap does the lot, the way the other installers do it:
                     // take the package in, install it, and leave nothing behind
-                    installDownloaded(target, dialog, [name, onDone](bool ok, const std::string& summary)
+                    installDownloaded(target, dialog, alive, [name, onDone](bool ok, const std::string& summary)
                         {
                         // The whole job is over — the screen may sleep again
                         relay::app::keepAwake(false);
@@ -1294,6 +1427,12 @@ void download(const std::string& url, const std::string& suggested, uint64_t siz
                     relay::files::remove(partial);
                     relay::files::remove(note);
                 }
+                if (*alive)
+                {
+                    *alive = false;
+                    dialog->close();
+                }
+                relay::job::finished();
                 notify("Download failed", said + "\n\n" + url);
                 });
             });

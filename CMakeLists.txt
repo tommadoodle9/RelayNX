@@ -41,6 +41,7 @@ set(RELAY_SRC
         source/core/package.cpp
         source/core/json.cpp
         source/core/install.cpp
+        source/core/job.cpp
         source/core/keys.cpp
         source/core/ncz.cpp
         source/core/saves.cpp

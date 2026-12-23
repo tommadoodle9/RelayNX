@@ -12,6 +12,7 @@
 
 #include "core/covers.hpp"
 #include "core/install.hpp"
+#include "core/job.hpp"
 #include "core/ncz.hpp"
 #include "core/sources.hpp"
 #include "core/titles.hpp"
@@ -685,11 +686,20 @@ void InstallTab::runInstall(const std::vector<std::string>& targets, bool notify
 {
     auto* dialog = working("Installing…");
     auto steps   = std::make_shared<std::string>();
+
+    relay::job::started(targets.size() == 1 ? relay::paths::filename(targets.front())
+                                            : std::to_string(targets.size()) + " packages");
     aurore::async([this, targets, notify, dialog, steps, onDone]()
         {
+        struct Finish
+        {
+            ~Finish() { relay::job::finished(); }
+        } finish;
+
         std::string summary;
         for (const std::string& path : targets)
         {
+            relay::job::staged(relay::paths::filename(path));
             relay::install::Installed done = install::install(path, [dialog](const std::string& line)
                 { aurore::sync([dialog, line]() { dialog->setText(line); }); }, notify);
 
