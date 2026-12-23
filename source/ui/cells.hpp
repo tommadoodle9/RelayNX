@@ -175,6 +175,24 @@ class Bar : public aurore::View
     float fraction = 0.0f;
 };
 
+/// A grid of covers that settles on whole rows, and crosses a long shelf
+/// faster the longer a direction is held: the console's own way with a
+/// library of a hundred and something.
+class SnappingGrid : public aurore::RecyclingGrid
+{
+  public:
+    /// One row and the space under it: what the scroll settles to.
+    void setRowStep(float step);
+    void frame(aurore::FrameContext* ctx) override;
+
+  private:
+    float step       = 0.0f;
+    float lastOffset = -1.0f;
+    aurore::Time stillSince = 0;
+    aurore::Time heldSince  = 0;
+    aurore::Time lastJump   = 0;
+};
+
 /// The art a title without a cover gets: its first letter on a tile of its
 /// own colour, so a shelf of games is never a shelf of holes.
 class LetterTile : public aurore::View

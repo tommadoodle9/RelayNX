@@ -31,7 +31,7 @@ class LibraryTab : public Page
 
     ListSource source;
     aurore::RecyclerFrame* list   = nullptr;
-    aurore::RecyclingGrid* grid   = nullptr;
+    SnappingGrid* grid            = nullptr;
     aurore::Button* toggle        = nullptr;
     aurore::Button* density       = nullptr;
     aurore::Label* status         = nullptr;

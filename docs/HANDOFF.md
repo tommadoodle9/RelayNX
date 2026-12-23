@@ -121,7 +121,7 @@ cancel, changed file). It must stay green.
 
 ## To be continued — the UI list
 
-Status: **1-19 and 12 done**. Work down in this order, shipping a build after
+Status: **1-20 and 12 done**. Work down in this order, shipping a build after
 each.
 
 1. ~~Title page instead of a dialog — cover, version, size, where it lives, DLC
@@ -168,7 +168,11 @@ each.
 19. ~~A recent strip of the last few installs on the Install tab~~ **done**
     (`source/core/recent.cpp`, `cache/recent.tsv`, written where an install
     finishes)
-20. Snapping, accelerated scrolling in the grid
+20. ~~Snapping, accelerated scrolling in the grid~~ **done** (`SnappingGrid`
+    in cells.cpp: the scroll settles on a row after 130 ms still, and a held
+    direction jumps a row every 150 -> 100 -> 70 ms from half a second in).
+    The acceleration needs a feel test on the console: the numbers are a
+    guess, and Aurore's own repeat still runs under it.
 21. State glyphs in rows: update available, DLC count, ticket present
 22. Boot splash with the mark and what it is loading
 23. Blurred cover backdrop on the title page

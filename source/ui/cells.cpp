@@ -538,6 +538,87 @@ void Bar::draw(NVGcontext* vg, float x, float y, float width, float height, auro
     nvgFill(vg);
 }
 
+void SnappingGrid::setRowStep(float step)
+{
+    this->step = step;
+}
+
+void SnappingGrid::frame(aurore::FrameContext* ctx)
+{
+    aurore::RecyclingGrid::frame(ctx);
+
+    const aurore::Time now = aurore::getCPUTimeUsec();
+    const float offset     = this->getScrollOffset();
+
+    // Settled: a partial row is taken up, so a shelf never sits half a row
+    // down with its first covers cut off
+    if (std::abs(offset - this->lastOffset) > 0.5f)
+    {
+        this->lastOffset = offset;
+        this->stillSince = now;
+    }
+    else if (this->step > 1.0f && now - this->stillSince > 130000)
+    {
+        const float settled = std::round(offset / this->step) * this->step;
+        if (std::abs(settled - offset) > 0.5f)
+        {
+            this->setScrollOffset(settled, true);
+            this->lastOffset = settled;
+        }
+    }
+
+    // Held, a direction crosses the shelf faster than the one step the
+    // launcher repeats at: from half a second in, a row every 150 ms and
+    // sooner as it goes on
+    aurore::Platform* platform  = aurore::Application::getPlatform();
+    aurore::InputManager* input = platform ? platform->getInputManager() : nullptr;
+    if (!input)
+        return;
+
+    aurore::ControllerState state = {};
+    input->updateUnifiedControllerState(&state);
+
+    const bool down = state.buttons[aurore::BUTTON_NAV_DOWN];
+    const bool up   = state.buttons[aurore::BUTTON_NAV_UP];
+    if (!down && !up)
+    {
+        this->heldSince = 0;
+        return;
+    }
+
+    bool inside = false;
+    for (aurore::View* view = aurore::Application::getCurrentFocus(); view; view = view->getParent())
+        if (view == this)
+        {
+            inside = true;
+            break;
+        }
+    if (!inside)
+        return;
+
+    if (this->heldSince == 0)
+    {
+        this->heldSince = now;
+        this->lastJump  = now;
+        return;
+    }
+
+    const aurore::Time held = now - this->heldSince;
+    if (held < 500000)
+        return;
+
+    const aurore::Time gap = held > 2500000 ? 70000 : (held > 1200000 ? 100000 : 150000);
+    if (now - this->lastJump < gap)
+        return;
+    this->lastJump = now;
+
+    aurore::View* focus = aurore::Application::getCurrentFocus();
+    if (!focus)
+        return;
+    if (aurore::View* next = focus->getNextFocus(down ? aurore::FocusDirection::DOWN : aurore::FocusDirection::UP, focus))
+        aurore::Application::giveFocus(next);
+}
+
 LetterTile::LetterTile()
 {
     this->setGrow(1);

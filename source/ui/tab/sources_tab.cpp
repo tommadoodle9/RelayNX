@@ -765,7 +765,7 @@ class CatalogView : public aurore::Box
             this->choose(row);
         };
 
-        this->grid = new aurore::RecyclingGrid();
+        this->grid = new SnappingGrid();
         this->grid->setSpanCount(4);
         this->grid->setItemSpace(aurore::dp(16));
         this->grid->setPadding(aurore::dp(20));
@@ -1078,6 +1078,8 @@ class CatalogView : public aurore::Box
         {
             this->itemHeight = height;
             this->grid->setItemHeight(height);
+            if (auto* snapping = dynamic_cast<SnappingGrid*>(this->grid))
+                snapping->setRowStep(height + aurore::dp(16));
         }
     }
 

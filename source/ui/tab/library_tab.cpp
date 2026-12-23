@@ -285,7 +285,7 @@ LibraryTab::LibraryTab()
         this->addView(bar);
     }
 
-    this->grid = new aurore::RecyclingGrid();
+    this->grid = new SnappingGrid();
     this->grid->setItemSpace(aurore::dp(16));
     this->grid->setPadding(aurore::dp(6), aurore::dp(20), aurore::dp(20), aurore::dp(20));
     this->grid->setGrow(1);
@@ -492,6 +492,8 @@ void LibraryTab::applyDensity()
     const bool compact = Config::get().gridDensity == "compact";
     this->grid->setSpanCount(compact ? 7 : 5);
     this->grid->setItemHeight(aurore::dp(compact ? 172 : 228));
+    if (auto* snapping = dynamic_cast<SnappingGrid*>(this->grid))
+        snapping->setRowStep(aurore::dp(compact ? 188 : 244));
 
     if (this->density)
     {
