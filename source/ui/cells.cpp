@@ -4,6 +4,7 @@
 #include "ui/cells.hpp"
 
 #include <aurore/cadran/ui/cadran_kit.hpp>
+#include <aurore/cadran/ui/motion.hpp>
 #include <aurore/cadran/ui/ui.hpp>
 
 #include "app.hpp"
@@ -372,6 +373,10 @@ aurore::View* findRail(aurore::View* view, int depth = 0)
 void Page::willAppear(bool resetState)
 {
     aurore::Box::willAppear(resetState);
+
+    // A page arrives rather than appears: a short rise, the way the console
+    // moves between one screen and the next
+    ::motion::reveal(this, 8.0f, 170);
 
     // The rail is drawn over the page rather than beside it, so the page starts
     // after it. Measured when the rail already has a frame, and taken from its
@@ -1706,6 +1711,7 @@ void pushScreen(aurore::View* content, const std::string& title)
 {
     auto* frame = new aurore::AppletFrame(content);
     frame->setTitle(title);
+    ::motion::reveal(content, 10.0f, 180);
     aurore::Application::pushActivity(new aurore::Activity(frame), aurore::TransitionAnimation::FADE);
 }
 
