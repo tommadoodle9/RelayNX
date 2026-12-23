@@ -115,9 +115,7 @@ class TitleTile : public aurore::RecyclingGridItem
         this->badge->setFontSize(15);
         this->badge->setSingleLine(true);
         this->badge->setHorizontalAlign(aurore::HorizontalAlign::CENTER);
-        NVGcolor quiet = aurore::Application::getTheme().getColor("aurore/text");
-        quiet.a        = 0.65f;
-        this->badge->setTextColor(quiet);
+        this->badge->setThemeColor("textColor", "aurore/accent");
         this->addView(this->badge);
     }
 

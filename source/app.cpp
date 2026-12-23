@@ -39,6 +39,31 @@ namespace
 
 bool appletMode = true;
 
+/// The app's one accent: the teal of its own mark (its icon's #30D6B0), for
+/// what is selected, focused, filling and counted. On the light theme the same
+/// hue is carried as dark as it has to be to read on white.
+void applyAccent()
+{
+    const NVGcolor dark  = nvgRGB(0x30, 0xD6, 0xB0);
+    const NVGcolor light = nvgRGB(0x0D, 0x6B, 0x5A);
+
+    const std::pair<aurore::Theme*, NVGcolor> themes[] = {
+        { &aurore::Theme::getDarkTheme(), dark },
+        { &aurore::Theme::getLightTheme(), light },
+    };
+
+    for (const auto& [theme, accent] : themes)
+    {
+        theme->addColor("aurore/accent", accent);
+        theme->addColor("aurore/highlight/color1", accent);
+        theme->addColor("aurore/highlight/color2", accent);
+        theme->addColor("aurore/sidebar/active_item", accent);
+        theme->addColor("aurore/button/primary_enabled_background", accent);
+        theme->addColor("aurore/button/highlight_enabled_text", accent);
+        theme->addColor("cadran/teal", accent);
+    }
+}
+
 void startServices()
 {
 #ifdef __SWITCH__
@@ -316,6 +341,10 @@ int run()
 
     aurore::Application::createWindow("Relay NX");
     aurore::Application::setGlobalQuit(false);
+
+    // After Cadran has put its palette on the themes: the app's own teal over
+    // the parts of it that are the app's, not the shell's
+    applyAccent();
 
     if (!titleMode())
         aurore::Logger::info("Relay NX runs in applet mode: saves and large installs want title mode");
