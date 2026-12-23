@@ -39,6 +39,7 @@ class InstallTab : public Page
     ListSource source;
     aurore::RecyclerFrame* list = nullptr;
     aurore::Label* status       = nullptr;
+    aurore::View* empty          = nullptr;
     std::vector<package::Package> packages;
 };
 

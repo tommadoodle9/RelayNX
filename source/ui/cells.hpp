@@ -110,6 +110,10 @@ aurore::RecyclerFrame* makeList(ListSource* source);
 /// The cells the app's lists ask for, registered once at start-up.
 void registerCells();
 
+/// A screen with nothing on it yet: what it is for, and the next step said
+/// plainly, so an empty page does not read as a broken one.
+aurore::View* emptyState(const std::string& icon, const std::string& title, const std::string& text);
+
 /// A message with a "Close" button.
 void notify(const std::string& title, const std::string& text);
 

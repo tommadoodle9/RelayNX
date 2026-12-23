@@ -484,6 +484,11 @@ InstallTab::InstallTab()
     this->status->setMarginBottom(8);
     this->addView(this->status);
 
+    this->empty = emptyState("download", "Nothing on the card yet",
+        "A source lists the packages you can pick from, and Install from a link fetches one and puts "
+        "it on the home menu in a single step.");
+    this->addView(this->empty);
+
     this->list = makeList(&this->source);
     this->addView(this->list);
 
@@ -500,15 +505,11 @@ void InstallTab::reload()
 
     this->source.clear();
 
-    int section = this->source.addSection("Packages on the card");
-    if (this->packages.empty())
-    {
-        Row empty;
-        empty.title  = "Nothing downloaded yet";
-        empty.detail = "Pick a package from a source, or fetch one by URL";
-        empty.payload = -1;
-        this->source.add(section, empty);
-    }
+    // The card says it when there is nothing; a heading over nothing does not
+    const int section = this->packages.empty() ? -1 : this->source.addSection("Packages on the card");
+    if (this->empty)
+        this->empty->setVisibility(this->packages.empty() ? aurore::Visibility::VISIBLE
+                                                          : aurore::Visibility::GONE);
     for (size_t i = 0; i < this->packages.size(); i++)
     {
         const package::Package& item = this->packages[i];

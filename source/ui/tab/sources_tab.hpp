@@ -26,6 +26,7 @@ class SourcesTab : public Page
     ListSource source;
     aurore::RecyclerFrame* list = nullptr;
     aurore::Label* status       = nullptr;
+    aurore::View* empty          = nullptr;
 };
 
 /// A source's listing, on a screen of its own: a configured source, or one

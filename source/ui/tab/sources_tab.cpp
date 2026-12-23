@@ -66,6 +66,11 @@ SourcesTab::SourcesTab()
     this->status->setMarginBottom(8);
     this->addView(this->status);
 
+    this->empty = emptyState("server", "No sources yet",
+        "A source is a server that lists what it has. Add its address, or bring over the ones DBI "
+        "on this card is already set up with — both are further down this page.");
+    this->addView(this->empty);
+
     this->list = makeList(&this->source);
     this->addView(this->list);
 
@@ -177,6 +182,9 @@ void SourcesTab::reload()
     this->source.add(places, pass);
 
     this->status->setText("Relay NX   ·   " + count(config.sources.size(), "source", "sources"));
+    if (this->empty)
+        this->empty->setVisibility(config.sources.empty() ? aurore::Visibility::VISIBLE
+                                                          : aurore::Visibility::GONE);
     this->list->reloadData();
 }
 

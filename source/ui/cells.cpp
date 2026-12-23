@@ -3,6 +3,7 @@
 
 #include "ui/cells.hpp"
 
+#include <aurore/cadran/ui/cadran_kit.hpp>
 #include <aurore/cadran/ui/ui.hpp>
 
 #include "app.hpp"
@@ -336,6 +337,22 @@ aurore::View* pageHeader(const std::string& title, const std::string& detail)
     }
 
     return box;
+}
+
+aurore::View* emptyState(const std::string& icon, const std::string& title, const std::string& text)
+{
+    cadran::kit::Empty empty = cadran::kit::empty(icon.c_str());
+    empty.title->setText(title);
+    empty.text->setText(text);
+    empty.box->setWidth(aurore::dp(640));
+
+    auto* holder = new aurore::Box(aurore::Axis::COLUMN);
+    holder->setGrow(1);
+    holder->setAlignItems(aurore::AlignItems::CENTER);
+    holder->setJustifyContent(aurore::JustifyContent::CENTER);
+    holder->setPadding(aurore::dp(20));
+    holder->addView(empty.box);
+    return holder;
 }
 
 void toast(const std::string& text)
