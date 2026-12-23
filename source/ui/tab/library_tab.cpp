@@ -192,9 +192,18 @@ LibraryTab::LibraryTab()
         bar->setMarginRight(aurore::dp(20));
         bar->setMarginBottom(aurore::dp(6));
 
+        this->density = new aurore::Button();
+        this->density->setFontSize(18);
+        this->density->registerClickAction([this](aurore::View*)
+            {
+            this->toggleDensity();
+            return true; });
+        bar->addView(this->density);
+
         this->toggle = new aurore::Button();
         this->toggle->setText("Show as rows");
         this->toggle->setFontSize(18);
+        this->toggle->setMarginLeft(aurore::dp(12));
         this->toggle->registerClickAction([this](aurore::View*)
             {
             this->toggleView();
@@ -205,8 +214,6 @@ LibraryTab::LibraryTab()
     }
 
     this->grid = new aurore::RecyclingGrid();
-    this->grid->setSpanCount(5);
-    this->grid->setItemHeight(aurore::dp(228));
     this->grid->setItemSpace(aurore::dp(16));
     this->grid->setPadding(aurore::dp(6), aurore::dp(20), aurore::dp(20), aurore::dp(20));
     this->grid->setGrow(1);
@@ -222,6 +229,7 @@ LibraryTab::LibraryTab()
     this->list = makeList(&this->source);
     this->addView(this->list);
 
+    this->applyDensity();
     this->applyView();
 
     {
@@ -383,6 +391,32 @@ void LibraryTab::applyView()
         this->toggle->setText(this->covers ? "Show as rows" : "Show as covers");
         cadran::kit::fit_button(this->toggle);
     }
+}
+
+void LibraryTab::applyDensity()
+{
+    if (!this->grid)
+        return;
+
+    const bool compact = Config::get().gridDensity == "compact";
+    this->grid->setSpanCount(compact ? 7 : 5);
+    this->grid->setItemHeight(aurore::dp(compact ? 172 : 228));
+
+    if (this->density)
+    {
+        this->density->setText(compact ? "Roomier" : "Tighter");
+        cadran::kit::fit_button(this->density);
+    }
+}
+
+void LibraryTab::toggleDensity()
+{
+    Config& config      = Config::get();
+    config.gridDensity  = config.gridDensity == "compact" ? "comfortable" : "compact";
+    config.save();
+    this->applyDensity();
+
+    aurore::Application::giveFocus(static_cast<aurore::View*>(this->density));
 }
 
 void LibraryTab::toggleView()

@@ -40,6 +40,9 @@ struct Config
     bool installEnabled = true;
     /// The look: "system", "light" or "dark", handed to Cadran at start-up
     std::string theme = "dark";
+    /// How tightly the library's covers sit: "comfortable" (the default) or
+    /// "compact", which fits two more across
+    std::string gridDensity = "comfortable";
 
     static Config& get();
 

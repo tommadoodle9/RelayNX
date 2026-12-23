@@ -25,11 +25,15 @@ class LibraryTab : public Page
     /// Covers, or the list with its sections and its clean-up
     void applyView();
     void toggleView();
+    /// How many covers fit across, as the configuration remembers it
+    void applyDensity();
+    void toggleDensity();
 
     ListSource source;
     aurore::RecyclerFrame* list   = nullptr;
     aurore::RecyclingGrid* grid   = nullptr;
     aurore::Button* toggle        = nullptr;
+    aurore::Button* density       = nullptr;
     aurore::Label* status         = nullptr;
     std::vector<titles::Title> items;
     bool loading = false;

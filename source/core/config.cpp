@@ -176,6 +176,9 @@ void Config::load()
             this->dbiPath = dbi->asString();
     if (const json::Value* pass = root.find("dbi_pass_path"))
         this->dbiPassPath = pass->asBool(this->dbiPassPath);
+    if (const json::Value* density = root.find("grid_density"))
+        if (density->isString() && !density->asString().empty())
+            this->gridDensity = density->asString();
 
     if (const json::Value* list = root.find("sources"))
     {
@@ -233,6 +236,7 @@ void Config::save() const
     root.set("download_dir", this->downloadDir);
     root.set("dbi_path", this->dbiPath);
     root.set("dbi_pass_path", this->dbiPassPath);
+    root.set("grid_density", this->gridDensity);
 
     json::Value list = json::Value::makeArray();
     for (const Source& source : this->sources)
