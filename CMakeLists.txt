@@ -40,6 +40,7 @@ set(RELAY_SRC
         source/core/files.cpp
         source/core/http.cpp
         source/core/package.cpp
+        source/core/recent.cpp
         source/core/json.cpp
         source/core/install.cpp
         source/core/job.cpp

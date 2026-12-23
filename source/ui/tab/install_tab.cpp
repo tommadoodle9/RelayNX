@@ -7,6 +7,7 @@
 #include "core/backlog.hpp"
 #include "core/config.hpp"
 #include "core/package.hpp"
+#include "core/recent.hpp"
 #include "core/files.hpp"
 #include "core/http.hpp"
 #include "app.hpp"
@@ -497,6 +498,14 @@ InstallTab::InstallTab()
     this->status->setMarginBottom(8);
     this->addView(this->status);
 
+    this->recent = new aurore::Box(aurore::Axis::ROW);
+    this->recent->setGrow(0);
+    this->recent->setGap(aurore::dp(10));
+    this->recent->setMarginLeft(aurore::dp(24));
+    this->recent->setMarginRight(aurore::dp(24));
+    this->recent->setMarginTop(aurore::dp(4));
+    this->addView(this->recent);
+
     this->empty = emptyState("download", "Nothing on the card yet",
         "A source lists the packages you can pick from, and Install from a link fetches one and puts "
         "it on the home menu in a single step.");
@@ -539,6 +548,10 @@ void InstallTab::reload()
         row.opens   = true;
         this->source.add(section, row);
     }
+
+    // The last few that went in, as a strip: what this tab did lately, at
+    // the top where it is seen before anything else
+    this->showRecent();
 
     // What was kept in a catalogue for later, waiting to be taken
     const std::vector<backlog::Item> kept = backlog::all();
@@ -676,6 +689,58 @@ void InstallTab::choose(const Row& row)
     this->openTitle(static_cast<size_t>(index));
 }
 
+void InstallTab::showRecent()
+{
+    if (!this->recent)
+        return;
+
+    this->recent->clearViews();
+
+    const std::vector<recent::Entry> entries = recent::all();
+    if (entries.empty())
+    {
+        this->recent->setVisibility(aurore::Visibility::GONE);
+        return;
+    }
+    this->recent->setVisibility(aurore::Visibility::VISIBLE);
+
+    auto* heading = new aurore::Label();
+    heading->setText("Just installed");
+    heading->setFontSize(18);
+    heading->setMarginRight(aurore::dp(6));
+    heading->setAlignSelf(aurore::AlignSelf::CENTER);
+    NVGcolor quiet = aurore::Application::getTheme().getColor("aurore/text");
+    quiet.a        = 0.7f;
+    heading->setTextColor(quiet);
+    this->recent->addView(heading);
+
+    for (const recent::Entry& entry : entries)
+    {
+        auto* card = new aurore::Box(aurore::Axis::COLUMN);
+        card->setGrow(0);
+        card->setWidth(aurore::dp(104));
+        card->setGap(aurore::dp(5));
+
+        auto* tile = new LetterTile();
+        tile->setGrow(0);
+        tile->setWidth(aurore::dp(52));
+        tile->setHeight(aurore::dp(52));
+        tile->setAlignSelf(aurore::AlignSelf::CENTER);
+        tile->set(entry.name);
+        card->addView(tile);
+
+        auto* name = new aurore::Label();
+        name->setText(entry.name);
+        name->setFontSize(13);
+        name->setSingleLine(true);
+        name->setHorizontalAlign(aurore::HorizontalAlign::CENTER);
+        name->setThemeColor("textColor", "aurore/text_secondary");
+        card->addView(name);
+
+        this->recent->addView(card);
+    }
+}
+
 void InstallTab::openTitle(size_t index)
 {
     if (index >= this->packages.size())
@@ -771,7 +836,10 @@ void InstallTab::runInstall(const std::vector<std::string>& targets, bool notify
                                 : done.error) +
                        "\n" + done.steps;
             if (done.ok)
+            {
+                relay::recent::remember(relay::recent::nameOfFile(path));
                 relay::files::remove(path);
+            }
         }
 
         aurore::sync([this, dialog, summary, onDone]()

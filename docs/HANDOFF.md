@@ -121,7 +121,7 @@ cancel, changed file). It must stay green.
 
 ## To be continued — the UI list
 
-Status: **1-18 and 12 done**. Work down in this order, shipping a build after
+Status: **1-19 and 12 done**. Work down in this order, shipping a build after
 each.
 
 1. ~~Title page instead of a dialog — cover, version, size, where it lives, DLC
@@ -165,7 +165,9 @@ each.
     a catalogue cover opens Cadran's action sheet; the backlog is
     `source/core/backlog.cpp` (`cache/backlog.tsv`) and shows on Install as
     "Kept for later".
-19. A recent strip of the last few installs on the Install tab
+19. ~~A recent strip of the last few installs on the Install tab~~ **done**
+    (`source/core/recent.cpp`, `cache/recent.tsv`, written where an install
+    finishes)
 20. Snapping, accelerated scrolling in the grid
 21. State glyphs in rows: update available, DLC count, ticket present
 22. Boot splash with the mark and what it is loading

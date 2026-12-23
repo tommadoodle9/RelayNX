@@ -13,6 +13,7 @@
 #include "core/console.hpp"
 #include "core/covers.hpp"
 #include "core/package.hpp"
+#include "core/recent.hpp"
 #include "core/files.hpp"
 #include "core/http.hpp"
 #include "core/install.hpp"
@@ -1151,6 +1152,7 @@ void installDownloaded(const std::string& path, ProgressDialog* dialog, const st
                 relay::files::remove(path);
                 relay::files::remove(package);
                 relay::files::remove(relay::paths::join(relay::paths::tempDir(), "stream.tmp"));
+                relay::recent::remember(relay::recent::nameOfFile(path));
             }
 
             std::string said = installed.ok ? "Installed with " + std::to_string(installed.registered) + " contents"
@@ -1319,6 +1321,7 @@ void download(const std::string& url, const std::string& suggested, uint64_t siz
                 {
                     relay::app::keepAwake(false);
                     relay::job::finished();
+                    relay::recent::remember(relay::recent::nameOfFile(name));
                     aurore::sync([dialog, alive, name, onDone, streamed]()
                         {
                         if (*alive)

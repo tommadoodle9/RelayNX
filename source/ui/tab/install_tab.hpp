@@ -31,6 +31,8 @@ class InstallTab : public Page
     void installHere();
     /// What a package's page says about it, and what can be done with it
     void openTitle(size_t index);
+    /// The last few installs, as a strip under the heading
+    void showRecent();
     /// `onDone` hears that the last package went in, for a page that was
     /// only there to offer it
     void runInstall(const std::vector<std::string>& targets, bool notify,
@@ -40,6 +42,7 @@ class InstallTab : public Page
     aurore::RecyclerFrame* list = nullptr;
     aurore::Label* status       = nullptr;
     aurore::View* empty          = nullptr;
+    aurore::Box* recent          = nullptr;
     std::vector<package::Package> packages;
 };
 
