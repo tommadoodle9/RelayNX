@@ -17,6 +17,23 @@
 namespace relay::ui
 {
 
+/// What a line is worth, in colour: on the card and fine, something newer,
+/// or something wrong.
+enum class Tone
+{
+    None,
+    Ok,
+    Warn,
+    Bad,
+};
+
+/// What a thing is, in a line and a colour: the state its badge says.
+struct Verdict
+{
+    Tone tone = Tone::Ok;
+    std::string badge;
+};
+
 /// A line of a list: a title, what it is, and a value on the right.
 struct Row
 {
@@ -32,6 +49,8 @@ struct Row
     /// A title id whose cover sits at the head of the line, when the cover is
     /// kept on the card rather than an icon file
     std::string thumb;
+    /// The colour of its badge: the state of the thing the line names
+    Tone tone = Tone::None;
 };
 
 /// The rows of a tab, in the order it wants them, under section headers.
@@ -71,6 +90,9 @@ class TitleCell : public aurore::RecyclerCell
     /// and kept in memory while the list is looked at.
     void setTitleRowWithCover(const std::string& title, const std::string& detail, const std::string& badge,
         const std::string& titleId);
+
+    /// The badge's ink: what state the line is in.
+    void setTone(Tone tone);
 
     ~TitleCell() override;
     static aurore::RecyclerCell* create();

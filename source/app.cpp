@@ -61,6 +61,12 @@ void applyAccent()
         theme->addColor("aurore/button/primary_enabled_background", accent);
         theme->addColor("aurore/button/highlight_enabled_text", accent);
         theme->addColor("cadran/teal", accent);
+        // What a title's state is worth, said in the same three inks
+        // everywhere: on the card and fine, something newer, something wrong
+        const bool night = theme == &aurore::Theme::getDarkTheme();
+        theme->addColor("relay/ok", nvgRGB(0x3E, 0xD1, 0x8B));
+        theme->addColor("relay/warn", night ? nvgRGB(0xE8, 0xB3, 0x4C) : nvgRGB(0x8A, 0x52, 0x00));
+        theme->addColor("relay/bad", night ? nvgRGB(0xF0, 0x74, 0x6B) : nvgRGB(0xB7, 0x1C, 0x1C));
     }
 }
 

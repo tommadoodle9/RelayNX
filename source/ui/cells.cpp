@@ -132,6 +132,7 @@ aurore::RecyclerCell* ListSource::cellForRow(aurore::RecyclerFrame* recycler, au
     {
         auto* covered = static_cast<TitleCell*>(recycler->dequeueReusableCell("relay/title"));
         covered->setTitleRowWithCover(oneLine(row.title, 40), oneLine(row.detail, 60), row.badge, row.thumb);
+        covered->setTone(row.tone);
         return covered;
     }
 
@@ -140,6 +141,7 @@ aurore::RecyclerCell* ListSource::cellForRow(aurore::RecyclerFrame* recycler, au
         auto* icon = static_cast<TitleCell*>(recycler->dequeueReusableCell("relay/title"));
         std::string detail = oneLine(row.detail, 60);
         icon->setTitleRow(oneLine(row.title, 40), oneLine(row.detail, 60), row.badge, row.icon);
+        icon->setTone(row.tone);
         return icon;
     }
 
@@ -287,6 +289,28 @@ void TitleCell::setTitleRowWithCover(const std::string& title, const std::string
             this->icon->setImageFromRGBA(fetched.data(), relay::covers::SIZE, relay::covers::SIZE);
             });
         });
+}
+
+void TitleCell::setTone(Tone tone)
+{
+    if (!this->badge)
+        return;
+
+    switch (tone)
+    {
+        case Tone::Ok:
+            this->badge->setThemeColor("textColor", "relay/ok");
+            break;
+        case Tone::Warn:
+            this->badge->setThemeColor("textColor", "relay/warn");
+            break;
+        case Tone::Bad:
+            this->badge->setThemeColor("textColor", "relay/bad");
+            break;
+        case Tone::None:
+            this->badge->setThemeColor("textColor", "aurore/text_secondary");
+            break;
+    }
 }
 
 std::string TitleCell::getDefaultAccessibilityLabel()

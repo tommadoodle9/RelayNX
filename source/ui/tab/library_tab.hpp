@@ -36,6 +36,8 @@ class LibraryTab : public Page
     aurore::Button* density       = nullptr;
     aurore::Label* status         = nullptr;
     std::vector<titles::Title> items;
+    /// What each of them is, in a word and a colour, for the covers and rows
+    std::vector<Verdict> verdicts;
     bool loading = false;
     bool covers  = true;
 };

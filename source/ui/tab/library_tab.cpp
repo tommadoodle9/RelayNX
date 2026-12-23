@@ -9,6 +9,8 @@
 
 #include <aurore/cadran/ui/cadran_kit.hpp>
 
+#include <set>
+
 #include <cstdio>
 #include <cstring>
 
@@ -88,6 +90,39 @@ std::string versionLine(const titles::Title& title)
     return line;
 }
 
+/// The titles the last new-version check found something newer for
+std::set<std::string> waitingUpdates()
+{
+    std::set<std::string> ids;
+    std::string text;
+    if (!relay::files::readFile(relay::paths::join(relay::paths::cacheDir(), "updates.tsv"), text))
+        return ids;
+
+    size_t at = 0;
+    while (at < text.size())
+    {
+        size_t end = text.find('\n', at);
+        if (end == std::string::npos)
+            end = text.size();
+        const std::string line = text.substr(at, end - at);
+        at                     = end + 1;
+        if (!line.empty())
+            ids.insert(line);
+    }
+    return ids;
+}
+
+/// What a title is, in a line and in colour: on the card and fine, something
+/// newer waiting, or a record with nothing behind it
+Verdict verdictOf(const titles::Title& title, const std::set<std::string>& waiting)
+{
+    if (!title.here)
+        return { Tone::Bad, "not on this NAND" };
+    if (waiting.contains(title.hex()))
+        return { Tone::Warn, versionLine(title) + "   ·   update" };
+    return { Tone::Ok, versionLine(title) };
+}
+
 /// A game on the home menu: its own icon, its name, and what version of it
 /// is on the card and how much room it takes.
 class TitleTile : public aurore::RecyclingGridItem
@@ -119,10 +154,13 @@ class TitleTile : public aurore::RecyclingGridItem
         this->addView(this->badge);
     }
 
-    void show(const titles::Title& title)
+    void show(const titles::Title& title, const Verdict& verdict)
     {
         this->name->setText(title.name);
-        this->badge->setText(versionLine(title));
+        this->badge->setText(verdict.badge);
+        this->badge->setThemeColor("textColor", verdict.tone == Tone::Bad  ? "relay/bad"
+                                                   : verdict.tone == Tone::Warn ? "relay/warn"
+                                                                                : "relay/ok");
 
         if (title.iconPath.empty())
             this->picture->clear();
@@ -148,6 +186,7 @@ class TitleTiles : public aurore::RecyclingGridDataSource
 {
   public:
     std::vector<titles::Title>* items = nullptr;
+    std::vector<Verdict>* verdicts   = nullptr;
     std::function<void(size_t)> onOpen;
 
     size_t getItemCount() override { return this->items ? this->items->size() : 0; }
@@ -158,7 +197,9 @@ class TitleTiles : public aurore::RecyclingGridDataSource
         if (!cell || !this->items || index >= this->items->size())
             return cell;
 
-        cell->show((*this->items)[index]);
+        const Verdict none;
+        const Verdict& verdict = this->verdicts && index < this->verdicts->size() ? (*this->verdicts)[index] : none;
+        cell->show((*this->items)[index], verdict);
         return cell;
     }
 
@@ -219,9 +260,10 @@ LibraryTab::LibraryTab()
     this->grid->setGrow(1);
     this->grid->registerCell("relay/title-tile", []() -> aurore::RecyclingGridItem* { return new TitleTile(); });
     {
-        auto* tiles   = new TitleTiles();
-        tiles->items  = &this->items;
-        tiles->onOpen = [this](size_t index) { this->choose(static_cast<int>(index)); };
+        auto* tiles     = new TitleTiles();
+        tiles->items    = &this->items;
+        tiles->verdicts = &this->verdicts;
+        tiles->onOpen   = [this](size_t index) { this->choose(static_cast<int>(index)); };
         this->grid->setDataSource(tiles, true);
     }
     this->addView(this->grid);
@@ -289,6 +331,12 @@ void LibraryTab::reload()
             this->loading = false;
             this->items   = found;
             this->source.clear();
+
+            const std::set<std::string> waiting = waitingUpdates();
+            this->verdicts.clear();
+            this->verdicts.reserve(this->items.size());
+            for (const titles::Title& title : this->items)
+                this->verdicts.push_back(verdictOf(title, waiting));
 
             if (this->items.empty())
             {
@@ -445,10 +493,12 @@ void LibraryTab::toggleView()
 void LibraryTab::addRow(int section, size_t index)
 {
     const titles::Title& title = this->items[index];
+    const Verdict verdict = index < this->verdicts.size() ? this->verdicts[index] : Verdict{};
     Row row;
     row.title   = title.name;
     row.detail  = title.author;
-    row.badge   = versionLine(title);
+    row.badge   = verdict.badge;
+    row.tone    = verdict.tone;
     row.payload = static_cast<int>(index);
     row.icon    = title.iconPath.empty() ? "" : title.iconPath;
     row.opens   = true;

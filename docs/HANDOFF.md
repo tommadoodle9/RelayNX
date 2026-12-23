@@ -121,7 +121,7 @@ cancel, changed file). It must stay green.
 
 ## To be continued — the UI list
 
-Status: **1-13 and 12 done**. Work down in this order, shipping a build after
+Status: **1-14 and 12 done**. Work down in this order, shipping a build after
 each.
 
 1. ~~Title page instead of a dialog — cover, version, size, where it lives, DLC
@@ -151,7 +151,10 @@ each.
     rail's foot says how it is going (press it to go to Install). The dialog
     is never written to once it is hidden: the work holds its own `alive` and
     its own cancel flag.
-14. Colour-coded states: green installed, amber update, red broken
+14. ~~Colour-coded states: green installed, amber update, red broken~~
+    **done** — `Row::tone` and the theme's `relay/ok|warn|bad` inks. The
+    library's amber comes from `cache/updates.tsv`, written by Console's
+    "Find updates": it says what the last check found, not what is true now.
 15. Placeholder art for titles without a cover (lettered tile)
 16. Console-style focus: bright outline, slight scale on the selected cover
 17. Transitions between tabs and pages

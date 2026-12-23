@@ -170,6 +170,15 @@ void ConsoleTab::findUpdates()
             this->busy = false;
             this->reload();
 
+            // What the check found, for the library to colour: the titles
+            // with something newer waiting, one id a line
+            {
+                std::string waiting;
+                for (const relay::sources::Item& item : wanted)
+                    waiting += item.titleId + "\n";
+                relay::files::writeFile(relay::paths::join(relay::paths::cacheDir(), "updates.tsv"), waiting);
+            }
+
             if (wanted.empty())
             {
                 notify("Nothing newer",
