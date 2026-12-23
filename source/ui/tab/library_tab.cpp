@@ -156,6 +156,26 @@ class TitleTile : public aurore::RecyclingGridItem
         this->badge->setHorizontalAlign(aurore::HorizontalAlign::CENTER);
         this->badge->setThemeColor("textColor", "aurore/accent");
         this->addView(this->badge);
+
+        // The console's focus: the cover the stick is on lifts a little and
+        // wears a ring, so a grid of covers says where the next press goes
+        this->setTransition("scale 140ms ease-out");
+        this->setStateStyle(aurore::StyleState::FOCUS, "scale", "1.05");
+    }
+
+    void draw(NVGcontext* vg, float x, float y, float width, float height, aurore::Style style,
+        aurore::FrameContext* ctx) override
+    {
+        aurore::RecyclingGridItem::draw(vg, x, y, width, height, style, ctx);
+        if (!this->isFocused())
+            return;
+
+        nvgBeginPath(vg);
+        nvgRoundedRect(vg, x + aurore::dp(1), y + aurore::dp(1), width - aurore::dp(2), height - aurore::dp(2),
+            aurore::dp(18));
+        nvgStrokeWidth(vg, aurore::dp(3));
+        nvgStrokeColor(vg, ctx->theme.getColor("aurore/accent"));
+        nvgStroke(vg);
     }
 
     void show(const titles::Title& title, const Verdict& verdict)

@@ -564,6 +564,25 @@ class CoverCell : public aurore::RecyclingGridItem
         this->caption->setHorizontalAlign(aurore::HorizontalAlign::CENTER);
         this->caption->setMarginTop(aurore::dp(6));
         this->addView(this->caption);
+
+        // As on the console: the focused cover lifts and wears a ring
+        this->setTransition("scale 140ms ease-out");
+        this->setStateStyle(aurore::StyleState::FOCUS, "scale", "1.05");
+    }
+
+    void draw(NVGcontext* vg, float x, float y, float width, float height, aurore::Style style,
+        aurore::FrameContext* ctx) override
+    {
+        aurore::RecyclingGridItem::draw(vg, x, y, width, height, style, ctx);
+        if (!this->isFocused())
+            return;
+
+        nvgBeginPath(vg);
+        nvgRoundedRect(vg, x + aurore::dp(1), y + aurore::dp(1), width - aurore::dp(2), height - aurore::dp(2),
+            aurore::dp(10));
+        nvgStrokeWidth(vg, aurore::dp(3));
+        nvgStrokeColor(vg, ctx->theme.getColor("aurore/accent"));
+        nvgStroke(vg);
     }
 
     void show(const std::string& titleId, const std::string& title, const std::string& art)

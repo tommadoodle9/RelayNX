@@ -121,7 +121,7 @@ cancel, changed file). It must stay green.
 
 ## To be continued — the UI list
 
-Status: **1-15 and 12 done**. Work down in this order, shipping a build after
+Status: **1-16 and 12 done**. Work down in this order, shipping a build after
 each.
 
 1. ~~Title page instead of a dialog — cover, version, size, where it lives, DLC
@@ -157,7 +157,8 @@ each.
     "Find updates": it says what the last check found, not what is true now.
 15. ~~Placeholder art for titles without a cover (lettered tile)~~ **done**
     (`LetterTile`, cells.cpp: the library's tiles and a package's page)
-16. Console-style focus: bright outline, slight scale on the selected cover
+16. ~~Console-style focus: bright outline, slight scale on the selected cover~~
+    **done** (both grids: `FOCUS` scale 1.05 and a ring in `draw()`)
 17. Transitions between tabs and pages
 18. Y for options on a cover (install, inspect, backlog)
 19. A recent strip of the last few installs on the Install tab
