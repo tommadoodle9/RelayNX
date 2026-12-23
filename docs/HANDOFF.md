@@ -108,10 +108,11 @@ cancel, changed file). It must stay green.
 
 ## To be continued — the UI list
 
-Status: **2 and 12 done**. Work down in this order, shipping a build after each.
+Status: **1, 2 and 12 done**. Work down in this order, shipping a build after
+each.
 
-1. Title page instead of a dialog — cover, version, size, where it lives, DLC
-   and update state, actions underneath
+1. ~~Title page instead of a dialog — cover, version, size, where it lives, DLC
+   and update state, actions underneath~~ **done**
 2. ~~Toasts for successes~~ **done**
 3. Progress ring with rate, time remaining, thirty-second sparkline
 4. Library as a grid of covers with version/size badges, rows on request

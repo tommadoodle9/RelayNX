@@ -39,7 +39,7 @@ struct Meta
     std::string error;
     uint64_t id = 0;
     uint32_t version = 0;
-    /// 1 = Application, 0x80 = Patch, 0x81 = AddOnContent
+    /// 0x80 = Application, 0x81 = Patch, 0x82 = AddOnContent
     uint8_t type = 0;
     uint64_t patchId = 0;
     uint32_t requiredSystemVersion = 0;

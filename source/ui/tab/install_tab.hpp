@@ -29,7 +29,12 @@ class InstallTab : public Page
     void convert();
     /// Writes the packages on the card into the console
     void installHere();
-    void runInstall(const std::vector<std::string>& targets, bool notify);
+    /// What a package's page says about it, and what can be done with it
+    void openTitle(size_t index);
+    /// `onDone` hears that the last package went in, for a page that was
+    /// only there to offer it
+    void runInstall(const std::vector<std::string>& targets, bool notify,
+        std::function<void()> onDone = {});
 
     ListSource source;
     aurore::RecyclerFrame* list = nullptr;

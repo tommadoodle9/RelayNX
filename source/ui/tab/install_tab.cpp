@@ -10,10 +10,16 @@
 #include "core/http.hpp"
 #include "app.hpp"
 
+#include "core/covers.hpp"
 #include "core/install.hpp"
 #include "core/ncz.hpp"
 #include "core/sources.hpp"
+#include "core/titles.hpp"
 #include "ui/tab/sources_tab.hpp"
+
+#include <aurore/cadran/ui/cadran_kit.hpp>
+
+#include <cstdio>
 
 namespace relay::ui
 {
@@ -40,6 +46,429 @@ std::string kindLine(const package::Package& item)
         line += "   ·   ticket";
     return line;
 }
+
+// What a package can carry, in the content manager's own numbering (libnx's
+// NcmContentMetaType, which is what install.cpp reads)
+constexpr uint8_t KIND_GAME   = 0x80;
+constexpr uint8_t KIND_UPDATE = 0x81;
+constexpr uint8_t KIND_ADD_ON = 0x82;
+
+/// "0100ABCD12340000": the id as the console writes it, and as the covers
+/// are kept.
+std::string hexId(uint64_t id)
+{
+    char text[20];
+    std::snprintf(text, sizeof(text), "%016llX", static_cast<unsigned long long>(id));
+    return text;
+}
+
+/// A version as the console writes it in its own entries: 0x00010003 is 1.0.3
+std::string versionText(uint32_t version)
+{
+    return std::to_string((version >> 16) & 0xFFFF) + "." + std::to_string((version >> 8) & 0xFF) + "." +
+           std::to_string(version & 0xFF);
+}
+
+/// A version as the home menu shows it ("1.0.3"), 0 when it is not one.
+uint32_t versionValue(const std::string& text)
+{
+    unsigned major = 0, minor = 0, micro = 0;
+    if (std::sscanf(text.c_str(), "%u.%u.%u", &major, &minor, &micro) < 2)
+        return 0;
+    return static_cast<uint32_t>((major << 16) | (minor << 8) | micro);
+}
+
+/// The game a package belongs to: its own id for the game itself, and for an
+/// update or an add-on the id the console files it under. An add-on's id is
+/// its game's plus its own number, which lives in the low twelve bits.
+uint64_t gameOf(const install::Meta& meta)
+{
+    if (meta.type == KIND_UPDATE && meta.patchId != 0)
+        return meta.patchId;
+    if (meta.type == KIND_ADD_ON)
+        return meta.id & ~static_cast<uint64_t>(0xFFF);
+    return meta.id;
+}
+
+/// What a package is called on the card, without the extension.
+std::string titleOf(const package::Package& item)
+{
+    const std::string extension = relay::paths::extension(item.name);
+    if (extension.empty())
+        return item.name;
+    return item.name.substr(0, item.name.size() - extension.size() - 1);
+}
+
+/// What a package carries, read the plain way when the package brings a
+/// plain content meta and out of its own content meta archive when it does
+/// not. Blocking: run it off the frame.
+install::Meta readMetaOf(const std::string& path)
+{
+    install::Meta meta = install::readMeta(path);
+    if (!meta.ok)
+        meta = install::readMetaFromCnmt(path, relay::paths::keysFile());
+    return meta;
+}
+
+/// The second ink: what is said beside the thing, not the thing itself.
+NVGcolor quiet()
+{
+    NVGcolor colour = aurore::Application::getTheme().getColor("aurore/text");
+    colour.a        = 0.7f;
+    return colour;
+}
+
+/// Lines of a page as one label: a sentence each.
+std::string said(const std::vector<std::string>& lines)
+{
+    std::string text;
+    for (const std::string& line : lines)
+        text += (text.empty() ? "" : "\n") + line;
+    return text;
+}
+
+/// A list of them in a sentence: "1.0.1, 1.0.2 and 1.0.3".
+std::string listed(const std::vector<std::string>& items)
+{
+    std::string text;
+    for (size_t i = 0; i < items.size(); i++)
+    {
+        if (i > 0)
+            text += (items.size() == 2 ? " and " : i + 1 == items.size() ? " and " : ", ");
+        text += items[i];
+    }
+    return text;
+}
+
+/// A package's own page, drawn the way the console draws a game's: its cover
+/// beside what it is, and what can be done with it underneath.
+class PackagePage : public aurore::Box
+{
+  public:
+    PackagePage(package::Package item, std::vector<package::Package> beside,
+        std::function<void(const std::string&, std::function<void()>)> install,
+        std::function<void(const std::string&)> handOff, std::function<void()> refresh)
+        : item(std::move(item)), beside(std::move(beside)), install(std::move(install)),
+          handOff(std::move(handOff)), refresh(std::move(refresh))
+    {
+        this->setAxis(aurore::Axis::COLUMN);
+        this->setGrow(1);
+
+        auto* scroll = new aurore::ScrollingFrame();
+        scroll->setGrow(1);
+
+        auto* column = new aurore::Box(aurore::Axis::COLUMN);
+        column->setGap(aurore::dp(18));
+        column->setPadding(aurore::dp(22), aurore::dp(26), aurore::dp(10), aurore::dp(26));
+
+        auto* top = new aurore::Box(aurore::Axis::ROW);
+        top->setGap(aurore::dp(24));
+        top->setAlignItems(aurore::AlignItems::FLEX_START);
+
+        // The cover, when a catalogue knows one for this game: kept out of
+        // the way until then, so the words are not pushed aside by a hole
+        this->cover = new aurore::Image();
+        this->cover->setScalingType(aurore::ImageScalingType::FILL);
+        this->cover->setCornerRadius(aurore::dp(10));
+        this->cover->setWidth(aurore::dp(196));
+        this->cover->setHeight(aurore::dp(196));
+        this->cover->setShrink(0);
+        this->cover->setVisibility(aurore::Visibility::GONE);
+        top->addView(this->cover);
+
+        auto* about = new aurore::Box(aurore::Axis::COLUMN);
+        about->setGrow(1);
+        about->setWidth(0);
+        about->setGap(aurore::dp(6));
+
+        this->title = new aurore::Label();
+        this->title->setFontSize(33);
+        this->title->setText(titleOf(this->item));
+        about->addView(this->title);
+
+        this->facts = new aurore::Label();
+        this->facts->setFontSize(20);
+        this->facts->setTextColor(quiet());
+        this->facts->setText(files::human(this->item.size));
+        about->addView(this->facts);
+
+        this->what = new aurore::Label();
+        this->what->setFontSize(21);
+        this->what->setMarginTop(aurore::dp(6));
+        this->what->setText("Reading the package…");
+        about->addView(this->what);
+
+        this->where = new aurore::Label();
+        this->where->setFontSize(17);
+        this->where->setTextColor(quiet());
+        this->where->setMarginTop(aurore::dp(4));
+        this->where->setText(relay::paths::display(this->item.path));
+        about->addView(this->where);
+
+        top->addView(about);
+        column->addView(top);
+
+        this->state = new aurore::Label();
+        this->state->setFontSize(20);
+        this->state->setLineHeight(1.35f);
+        this->state->setText(" ");
+        column->addView(this->state);
+
+        scroll->addView(column);
+        this->addView(scroll);
+
+        // What can be done with it, under it where the console puts them
+        auto* actions = new aurore::Box(aurore::Axis::ROW);
+        actions->setGrow(0);
+        actions->setGap(aurore::dp(12));
+        actions->setPadding(aurore::dp(6), aurore::dp(26), aurore::dp(18), aurore::dp(26));
+        actions->addView(this->action("Install", &aurore::BUTTONSTYLE_PRIMARY, [this]() { this->putIn(); }));
+        actions->addView(this->action("Read meta", nullptr, [this]() { this->readMetaToLog(); }));
+        actions->addView(this->action("Open DBI", nullptr, [this]() { this->handOff(this->item.path); }));
+        actions->addView(this->action("Delete", nullptr, [this]() { this->remove(); }));
+        this->addView(actions);
+
+        this->read();
+    }
+
+    ~PackagePage() override { *this->alive = false; }
+
+    /// The page has no answer of its own yet: everything it says is what the
+    /// package and the console turn out to hold.
+    void read()
+    {
+        auto alive             = this->alive;
+        const std::string path = this->item.path;
+        const std::vector<package::Package> beside = this->beside;
+
+        aurore::async([this, alive, path, beside]()
+            {
+            const install::Meta meta = readMetaOf(path);
+
+            // The console's own idea of the game: its name and the version
+            // the home menu shows, which every line on the page is against
+            const std::vector<titles::Title> library = titles::applications();
+
+            // What sits beside it on the card. Only the game itself asks:
+            // its update and its add-ons are the state a player wants.
+            std::vector<std::string> updates;
+            int addOns = 0;
+            int unread = 0;
+            if (meta.ok && meta.type == KIND_GAME)
+            {
+                for (const package::Package& other : beside)
+                {
+                    if (other.path == path)
+                        continue;
+
+                    const install::Meta theirs = readMetaOf(other.path);
+                    if (!theirs.ok)
+                    {
+                        unread++;
+                        continue;
+                    }
+                    if (gameOf(theirs) != meta.id)
+                        continue;
+                    if (theirs.type == KIND_UPDATE)
+                        updates.push_back(versionText(theirs.version));
+                    else if (theirs.type == KIND_ADD_ON)
+                        addOns++;
+                }
+            }
+
+            // The cover: a catalogue's picture of this game, fetched and kept
+            // once, then read back from the card on every visit
+            std::string titleId;
+            std::vector<unsigned char> art;
+            if (meta.ok && gameOf(meta) != 0)
+            {
+                titleId = hexId(gameOf(meta));
+                if (!covers::ready(titleId))
+                {
+                    const std::string url = covers::artFor(titleId);
+                    if (!url.empty())
+                        covers::load(titleId, url, art);
+                }
+                if (art.empty() && covers::ready(titleId))
+                    covers::read(titleId, art);
+            }
+
+            aurore::sync([this, alive, meta, library, updates, addOns, unread, art]()
+                {
+                if (!*alive)
+                    return;
+                this->show(meta, library, updates, addOns, unread, art); });
+            });
+    }
+
+  private:
+    aurore::Button* action(const std::string& text, const aurore::ButtonStyle* style, std::function<void()> run)
+    {
+        auto* button = new aurore::Button();
+        button->setText(text);
+        if (style)
+            button->setStyle(style);
+        button->setFontSize(19);
+        button->registerClickAction([run](aurore::View*)
+            {
+            run();
+            return true; });
+        cadran::kit::fit_button(button);
+        return button;
+    }
+
+    void show(const install::Meta& meta, const std::vector<titles::Title>& library,
+        const std::vector<std::string>& updates, int addOns, int unread, const std::vector<unsigned char>& art)
+    {
+        // The console's own entry for this game, when it has one
+        const uint64_t game       = meta.ok ? gameOf(meta) : 0;
+        const titles::Title* here = nullptr;
+        for (const titles::Title& title : library)
+            if (title.id == game)
+                here = &title;
+
+        if (!art.empty())
+        {
+            this->cover->setImageFromRGBA(art.data(), covers::SIZE, covers::SIZE);
+            this->cover->setVisibility(aurore::Visibility::VISIBLE);
+        }
+
+        std::string name = titleOf(this->item);
+        if (here && !here->name.empty())
+            name = here->name;
+        this->title->setText(name);
+
+        std::string facts;
+        if (meta.ok)
+            facts = "Version " + versionText(meta.version);
+        facts += (facts.empty() ? "" : "   ·   ") + files::human(this->item.size);
+        if (meta.ok && !meta.contents.empty())
+            facts += "   ·   " + std::to_string(meta.contents.size()) + " contents";
+        this->facts->setText(facts);
+
+        const std::string version = here && !here->version.empty() ? here->version : "";
+        std::vector<std::string> lines;
+
+        if (!meta.ok)
+        {
+            this->what->setText("Relay NX cannot tell what this package carries.");
+            lines.push_back("Its own description could not be read: " + meta.error + ".");
+            lines.push_back("Installing it will not work until that is sorted out.");
+        }
+        else if (meta.type == KIND_UPDATE)
+        {
+            this->what->setText(here ? "This is an update for " + name + "."
+                                     : "This is an update for a game the console does not have.");
+            lines.push_back("It brings the game to version " + versionText(meta.version) + ".");
+
+            const uint32_t installed = versionValue(version);
+            if (!here || !here->here)
+                lines.push_back("The game itself has to go in first.");
+            else if (installed != 0 && installed >= meta.version)
+                lines.push_back("The console already has it at that version.");
+            else if (installed != 0)
+                lines.push_back("The console has version " + version + ", so this one is newer.");
+
+            if (meta.requiredApplicationVersion != 0)
+                lines.push_back("It needs version " + versionText(meta.requiredApplicationVersion) + " of the game.");
+        }
+        else if (meta.type == KIND_ADD_ON)
+        {
+            this->what->setText(here ? "This is an add-on for " + name + "."
+                                     : "This is an add-on for a game the console does not have.");
+            if (here && !version.empty())
+                lines.push_back("The console has the game at version " + version + ".");
+            else if (!here)
+                lines.push_back("An add-on goes in after the game itself.");
+            if (meta.requiredApplicationVersion != 0)
+                lines.push_back("It needs version " + versionText(meta.requiredApplicationVersion) + " of the game.");
+        }
+        else
+        {
+            this->what->setText("This is the game itself.");
+            if (!here)
+                lines.push_back("The console does not have this game yet.");
+            else if (!here->here)
+                lines.push_back("This NAND has no files for it, though its name is still listed.");
+            else if (!version.empty())
+                lines.push_back("The console has this game at version " + version + ".");
+            else
+                lines.push_back("The console has this game.");
+
+            if (!updates.empty())
+                lines.push_back((updates.size() == 1 ? "An update to version " : "Updates to versions ") +
+                                listed(updates) + (updates.size() == 1 ? " is" : " are") + " on the card too.");
+            else if (unread == 0)
+                lines.push_back("No update for it is on the card.");
+
+            if (addOns > 0)
+                lines.push_back(std::to_string(addOns) + (addOns == 1 ? " add-on for it is" : " add-ons for it are") +
+                                " on the card too.");
+            else if (unread == 0)
+                lines.push_back("No add-ons for it are on the card.");
+        }
+
+        this->state->setText(said(lines));
+    }
+
+    void putIn()
+    {
+        auto alive             = this->alive;
+        const std::string path = this->item.path;
+        this->install(path, [this, alive]()
+            {
+            // Nothing on the card to look at any more: the page goes back to
+            // the list it came from
+            if (*alive)
+                this->dismiss(); });
+    }
+
+    void readMetaToLog()
+    {
+        const std::string path = this->item.path;
+        auto* reading          = working("Reading the meta…");
+        aurore::async([path, reading]()
+            {
+            const std::string report = install::describeMeta(path);
+            aurore::sync([path, reading, report]()
+                {
+                reading->close();
+                relay::files::writeFile(relay::paths::join(relay::paths::logsDir(), "meta.txt"),
+                    relay::paths::filename(path) + "\n" + report);
+                notify("Meta written to logs", "meta.txt"); });
+            });
+    }
+
+    void remove()
+    {
+        auto alive             = this->alive;
+        const std::string path = this->item.path;
+        const std::string name = relay::paths::filename(path);
+        confirm("Delete this package?",
+            name + "\n\nThe file is taken off the card. Nothing installed from it is touched.", "Delete",
+            [this, alive, path, name]()
+            {
+                relay::files::remove(path);
+                this->refresh();
+                toast("Deleted " + name);
+                if (*alive)
+                    this->dismiss(); });
+    }
+
+    package::Package item;
+    std::vector<package::Package> beside;
+    std::function<void(const std::string&, std::function<void()>)> install;
+    std::function<void(const std::string&)> handOff;
+    std::function<void()> refresh;
+
+    aurore::Image* cover  = nullptr;
+    aurore::Label* title  = nullptr;
+    aurore::Label* facts  = nullptr;
+    aurore::Label* what   = nullptr;
+    aurore::Label* where  = nullptr;
+    aurore::Label* state  = nullptr;
+    std::shared_ptr<bool> alive = std::make_shared<bool>(true);
+};
 
 } // namespace
 
@@ -193,35 +622,28 @@ void InstallTab::choose(const Row& row)
     if (row.payload / 1000 != ROW_PACKAGE || static_cast<size_t>(index) >= this->packages.size())
         return;
 
-    const package::Package item = this->packages[static_cast<size_t>(index)];
-    const std::string path      = item.path;
-    const bool pass             = Config::get().dbiPassPath;
+    this->openTitle(static_cast<size_t>(index));
+}
 
-    auto* dialog = new aurore::Dialog(item.name + "\n\n" + kindLine(item) + "\n\n" +
-        paths::display(path));
-    dialog->addButton("Close", [] {});
-    dialog->addButton("Delete", [this, path]()
-        {
-            files::remove(path);
-            this->reload(); });
-    dialog->addButton("Read meta", [this, path]()
-        {
-            // A read-only question to the console: what does it make of this
-            // package, and if it refuses, why
-            auto* reading = working("Reading the meta…");
-            aurore::async([this, path, reading]()
-                {
-                const std::string report = install::describeMeta(path);
-                aurore::sync([this, path, reading, report]()
-                    {
-                    reading->close();
-                    relay::files::writeFile(relay::paths::join(relay::paths::logsDir(), "meta.txt"),
-                        relay::paths::filename(path) + "\n" + report);
-                    notify("Meta written to logs", "meta.txt");
-                    }); });
-        });
-    dialog->addButton("Open DBI", [this, path, pass]() { this->handOff(pass ? path : ""); });
-    dialog->open();
+void InstallTab::openTitle(size_t index)
+{
+    if (index >= this->packages.size())
+        return;
+
+    const package::Package item = this->packages[index];
+
+    // The page is the tab's own, and its actions come back here: an install
+    // from a title page ends in the same list an install from the top of the
+    // tab does
+    auto* page = new PackagePage(item, this->packages,
+        [this](const std::string& path, std::function<void()> done)
+        { this->runInstall({ path }, true, std::move(done)); },
+        [this](const std::string& path)
+        { this->handOff(Config::get().dbiPassPath ? path : ""); },
+        [this]()
+        { this->reload(); });
+
+    pushScreen(page, titleOf(item));
 }
 
 void InstallTab::installHere()
@@ -253,11 +675,11 @@ void InstallTab::installHere()
     dialog->open();
 }
 
-void InstallTab::runInstall(const std::vector<std::string>& targets, bool notify)
+void InstallTab::runInstall(const std::vector<std::string>& targets, bool notify, std::function<void()> onDone)
 {
     auto* dialog = working("Installing…");
     auto steps   = std::make_shared<std::string>();
-    aurore::async([this, targets, notify, dialog, steps]()
+    aurore::async([this, targets, notify, dialog, steps, onDone]()
         {
         std::string summary;
         for (const std::string& path : targets)
@@ -292,11 +714,13 @@ void InstallTab::runInstall(const std::vector<std::string>& targets, bool notify
                 relay::files::remove(path);
         }
 
-        aurore::sync([this, dialog, summary]()
+        aurore::sync([this, dialog, summary, onDone]()
             {
             dialog->close();
             relay::files::writeFile(relay::paths::join(relay::paths::logsDir(), "install.txt"), summary);
             this->reload();
+            if (onDone)
+                onDone();
             std::string line = summary;
             for (char& c : line)
                 if (c == '\n')
