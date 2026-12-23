@@ -31,6 +31,9 @@ constexpr const char* MAIN_XML = R"xml(
     </aurore:AppletFrame>
 )xml";
 
+/// The app's own mark, as its own resources carry it.
+constexpr const char* MARK_PATH = "romfs:/img/relaynx_icon.jpg";
+
 class MainActivity : public aurore::Activity
 {
   public:
@@ -39,6 +42,14 @@ class MainActivity : public aurore::Activity
     /// Each tab is built once and kept: switching back is instant, and a tab
     /// is never deleted while its reading of the console is still running.
     void onContentAvailable() override;
+};
+
+/// The mark, centred, while the app brings itself up: the first screen is
+/// Relay NX's own rather than a black one.
+class SplashActivity : public aurore::Activity
+{
+  public:
+    SplashActivity();
 };
 
 /// The tab screens, for the XML above.

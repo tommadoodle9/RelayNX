@@ -80,7 +80,13 @@ The `.nro` goes in `switch/` on the card.
   Files, Saves, Sources (catalogue grid),
   Console (firmware/storage/network, check, verify, find updates, self-update,
   crash reports).
-- `source/app.cpp` — services, log file, speed report, record repair.
+- `source/app.cpp` — services, log file, speed report, record repair. The
+  window opens on the mark (`SplashActivity`) while the card is read for
+  covers and the speed report is written, held for 700 ms so it does not
+  flicker, then the rail is pushed over it.
+- `source/ui/activity/main_activity.*` — the rail's XML, the tabs it builds,
+  and the app's own mark (`romfs:/img/relaynx_icon.jpg`) put at the head of
+  the main frame's header after Cadran has dressed it.
 
 ## What bit us (do not repeat)
 
@@ -113,7 +119,7 @@ cancel, changed file). It must stay green.
 
 ## To be continued — the UI list
 
-Status: **1, 2, 3, 4 and 12 done**. Work down in this order, shipping a build after
+Status: **1, 2, 3, 4, 5 and 12 done**. Work down in this order, shipping a build after
 each.
 
 1. ~~Title page instead of a dialog — cover, version, size, where it lives, DLC
@@ -123,7 +129,7 @@ each.
    **done**
 4. ~~Library as a grid of covers with version/size badges, rows on request~~
    **done**
-5. The app's own mark in the rail header and on a boot screen
+5. ~~The app's own mark in the rail header and on a boot screen~~ **done**
 6. Empty states that say what to do (packages folder, Sources tab)
 7. One accent colour (the icon's teal) for selection, focus, progress, badges
 8. Search that remembers: recent searches, results with cover thumbnails

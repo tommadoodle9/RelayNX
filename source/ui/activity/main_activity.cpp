@@ -6,10 +6,110 @@
 namespace relay::ui
 {
 
+namespace
+{
+
+/// The app's mark at the head of the rail, in place of the frame's generic
+/// glyph, and the title beside it. Cadran dresses the main frame itself the
+/// first time it takes the focus, so this goes in behind it rather than first
+void dressHeader(aurore::AppletFrame* frame)
+{
+    if (!frame || frame->getView("relay/mark"))
+        return;
+
+    auto* title       = frame->getView("aurore/applet_frame/title_label");
+    aurore::Box* left = title ? dynamic_cast<aurore::Box*>(title->getParent()) : nullptr;
+    if (!left)
+        return;
+
+    if (aurore::View* glyph = frame->getView("cadran_mark"))
+        glyph->setVisibility(aurore::Visibility::GONE);
+
+    auto* mark = new aurore::Image();
+    mark->setId("relay/mark");
+    mark->setImageFromFile(MARK_PATH);
+    mark->setWidth(aurore::dp(34));
+    mark->setHeight(aurore::dp(34));
+    mark->setCornerRadius(aurore::dp(9));
+    mark->setMarginRight(aurore::dp(12));
+
+    // Before the title, which stays last in the box
+    left->addView(mark, left->getChildren().size() - 1);
+}
+
+/// The main frame is the one holding the rail: a page pushed over it has an
+/// applet frame too, and none of its own business here
+bool holdsRail(aurore::AppletFrame* frame)
+{
+    return frame && frame->getView("aurore/tab_frame/sidebar");
+}
+
+void markMainFrame(aurore::View* focused)
+{
+    if (!focused)
+        return;
+    while (focused->hasParent())
+        focused = focused->getParent();
+
+    auto* frame = dynamic_cast<aurore::AppletFrame*>(focused);
+    if (holdsRail(frame) && !frame->getView("relay/mark") && frame->getView("cadran_mark"))
+        dressHeader(frame);
+}
+
+} // namespace
+
 void MainActivity::onContentAvailable()
 {
     if (auto* tabs = dynamic_cast<aurore::TabFrame*>(this->getView("relay/tabs")))
         tabs->setKeepTabs(true);
+
+    static bool watching = false;
+    if (!watching)
+    {
+        watching = true;
+        aurore::Application::getGlobalFocusChangeEvent()->subscribe(markMainFrame);
+    }
+}
+
+SplashActivity::SplashActivity()
+    : aurore::Activity(new aurore::AppletFrame())
+{
+    auto* frame = dynamic_cast<aurore::AppletFrame*>(this->getContentView());
+    if (!frame)
+        return;
+    frame->setHeaderVisibility(aurore::Visibility::GONE);
+    frame->setFooterVisibility(aurore::Visibility::GONE);
+
+    auto* column = new aurore::Box(aurore::Axis::COLUMN);
+    column->setGrow(1);
+    column->setAlignItems(aurore::AlignItems::CENTER);
+    column->setJustifyContent(aurore::JustifyContent::CENTER);
+
+    auto* mark = new aurore::Image();
+    mark->setImageFromFile(MARK_PATH);
+    mark->setWidth(aurore::dp(188));
+    mark->setHeight(aurore::dp(188));
+    mark->setCornerRadius(aurore::dp(40));
+    column->addView(mark);
+
+    auto* name = new aurore::Label();
+    name->setText("Relay NX");
+    name->setFontSize(46);
+    name->setHorizontalAlign(aurore::HorizontalAlign::CENTER);
+    name->setMarginTop(aurore::dp(28));
+    column->addView(name);
+
+    auto* note = new aurore::Label();
+    note->setText("Getting the console ready…");
+    note->setFontSize(19);
+    note->setHorizontalAlign(aurore::HorizontalAlign::CENTER);
+    note->setMarginTop(aurore::dp(10));
+    NVGcolor quiet = aurore::Application::getTheme().getColor("aurore/text");
+    quiet.a        = 0.7f;
+    note->setTextColor(quiet);
+    column->addView(note);
+
+    frame->pushContentView(column);
 }
 
 void registerViews()

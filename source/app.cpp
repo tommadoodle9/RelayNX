@@ -321,10 +321,6 @@ int run()
         aurore::Logger::info("Relay NX runs in applet mode: saves and large installs want title mode");
 
     // Covers brought over from another console, taken in before the first screen
-    relay::covers::importFolder();
-
-    writeSpeedReport();
-
     // The rail stays open: this app is a rail and a page, not a console menu
     // that hides its sections, and a rail that folds to its icons when the
     // focus moves into the page reads as a blank strip
@@ -334,7 +330,23 @@ int run()
         cadran::apply_rail();
     }
 
-    aurore::Application::pushActivity(new ui::MainActivity());
+    // The mark first, then the rail: covers brought over from another console
+    // are taken in and the speed report written while the first screen says
+    // what it is, rather than before the window has drawn anything
+    const auto shownAt = std::chrono::steady_clock::now();
+    aurore::Application::pushActivity(new ui::SplashActivity());
+    aurore::async([shownAt]()
+        {
+        relay::covers::importFolder();
+        writeSpeedReport();
+
+        // A mark that comes and goes inside a frame reads as a flicker
+        const auto held = std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now() - shownAt);
+        if (held < std::chrono::milliseconds(700))
+            std::this_thread::sleep_for(std::chrono::milliseconds(700) - held);
+
+        aurore::sync([]() { aurore::Application::pushActivity(new ui::MainActivity()); }); });
 
     while (aurore::Application::mainLoop())
         ;
