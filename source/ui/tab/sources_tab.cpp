@@ -1230,11 +1230,14 @@ class CatalogView : public aurore::Box
 
         int section = this->source.addSection(header);
 
+        // The site's own refusal, read once: both the row that explains a
+        // catalogue that would not open and the sign-in row use it
+        const bool refused = this->error.find("401") != std::string::npos ||
+                             this->error.find("403") != std::string::npos;
+
         // A catalogue you cannot download from is only half of it: say so at
         // the top, where it is seen — and when the site refused the console
         // itself with a 401, say what it wanted
-        const bool refused = this->error.find("401") != std::string::npos ||
-                             this->error.find("403") != std::string::npos;
         const bool needsSignIn = this->source_.url.find("ultranx") != std::string::npos &&
                                  this->source_.headers.empty() && (!this->signedIn || refused);
         if (needsSignIn)
@@ -1294,8 +1297,24 @@ class CatalogView : public aurore::Box
         if (this->matched.empty())
         {
             Row row;
-            row.title   = !this->error.empty() ? this->error
-                                               : (this->search.empty() ? "The catalogue is empty" : "Nothing matches");
+
+            // dbi.ultranx.ru answers nothing but a console DBI itself has
+            // paired, with any header sent to it. Quoting its 401 says
+            // nothing a person can act on, so it is said in our own words
+            const bool dbiHost = relay::http::host(this->source_.url).find("dbi.ultranx") != std::string::npos;
+            if (dbiHost && refused)
+            {
+                row.title  = "This catalogue only opens in DBI";
+                row.detail = "Pair the console in DBI — its server browser, notUltraNX, then pair/ — and come "
+                             "back to Sources › Reload DBI's servers. The notUltraNX catalogue above lists the "
+                             "same games without pairing.";
+            }
+            else
+            {
+                row.title = !this->error.empty() ? this->error
+                                                 : (this->search.empty() ? "The catalogue is empty" : "Nothing matches");
+            }
+
             row.payload = -1;
             this->source.add(section, row);
         }
