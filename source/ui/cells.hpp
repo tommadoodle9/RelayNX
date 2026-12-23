@@ -7,6 +7,8 @@
 
 #include <aurore.hpp>
 
+#include <chrono>
+#include <deque>
 #include <functional>
 #include <memory>
 #include <string>
@@ -135,8 +137,39 @@ class Bar : public aurore::View
     float fraction = 0.0f;
 };
 
+/// A ring filled by how far one task is (0 to 1), its share written in the
+/// middle of it: how much is left, at a glance, in one place.
+class Ring : public aurore::View
+{
+  public:
+    Ring();
+    void setFraction(float value);
+    void draw(NVGcontext* vg, float x, float y, float width, float height, aurore::Style style,
+        aurore::FrameContext* ctx) override;
+
+  private:
+    float fraction = 0.0f;
+};
+
+/// The last thirty seconds of a transfer, one sample a second, newest at the
+/// right: the one thing a single rate cannot say, which is whether it is
+/// getting better or worse.
+class Sparkline : public aurore::View
+{
+  public:
+    Sparkline();
+    /// A second's rate, kept in a window of thirty.
+    void add(double bytesPerSecond);
+    void clear();
+    void draw(NVGcontext* vg, float x, float y, float width, float height, aurore::Style style,
+        aurore::FrameContext* ctx) override;
+
+  private:
+    std::deque<double> samples;
+};
+
 /// The dialog for work that runs in stages — download, then take apart, then
-/// install: one bar for the stage in hand, one for the whole of it.
+/// install: a ring for the stage in hand, a bar for the whole of it.
 class ProgressDialog : public aurore::Dialog
 {
   public:
@@ -146,7 +179,12 @@ class ProgressDialog : public aurore::Dialog
     void setStage(const std::string& label, float from, float to);
     /// How far the stage in hand is.
     void setStageFraction(float value);
-    /// A line under the bars: bytes, a filename, a count.
+    /// The bytes of the stage in hand: how many arrived, how many there are
+    /// and how fast — what the rate, the time left and the last thirty
+    /// seconds are read from. A stage that counts in contents rather than
+    /// bytes leaves them as they were.
+    void setTransfer(uint64_t done, uint64_t total, double rate);
+    /// A line under the ring: bytes, a filename, a count.
     void setDetail(const std::string& text);
 
     /// Whatever is running should stop when it next can: the download aborts,
@@ -156,11 +194,18 @@ class ProgressDialog : public aurore::Dialog
 
   private:
     aurore::Label* stageLabel = nullptr;
+    aurore::Label* speed      = nullptr;
     aurore::Label* detail     = nullptr;
     aurore::Label* overall    = nullptr;
-    Bar* stageBar             = nullptr;
+    Ring* ring                = nullptr;
+    Sparkline* spark          = nullptr;
     Bar* overallBar           = nullptr;
     float from = 0.0f, to = 1.0f;
+
+    /// When the strip last took a sample, so its thirty samples are thirty
+    /// seconds and not thirty progress callbacks
+    std::chrono::steady_clock::time_point sampledAt;
+    bool sampled = false;
 };
 /// The console's password keyboard, for a sign-in.
 void askPassword(const std::string& header, const std::string& sub, std::function<void(const std::string&)> onText);

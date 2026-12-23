@@ -395,6 +395,130 @@ void Bar::draw(NVGcontext* vg, float x, float y, float width, float height, auro
     nvgFill(vg);
 }
 
+Ring::Ring()
+{
+    this->setWidth(aurore::dp(104));
+    this->setHeight(aurore::dp(104));
+    this->setShrink(0);
+}
+
+void Ring::setFraction(float value)
+{
+    const float clamped = std::clamp(value, 0.0f, 1.0f);
+    if (std::abs(clamped - this->fraction) < 0.002f)
+        return;
+    this->fraction = clamped;
+    this->invalidate();
+}
+
+void Ring::draw(NVGcontext* vg, float x, float y, float width, float height, aurore::Style style,
+    aurore::FrameContext* ctx)
+{
+    const float thickness = std::max(aurore::dp(7), std::min(width, height) * 0.09f);
+    const float radius    = std::min(width, height) / 2.0f - thickness / 2.0f;
+    const float cx        = x + width / 2.0f;
+    const float cy        = y + height / 2.0f;
+    const float start     = -NVG_PI / 2.0f;
+
+    NVGcolor track = ctx->theme.getColor("aurore/highlight/background");
+    track.a        = 0.35f;
+    nvgBeginPath(vg);
+    nvgCircle(vg, cx, cy, radius);
+    nvgStrokeWidth(vg, thickness);
+    nvgStrokeColor(vg, track);
+    nvgStroke(vg);
+
+    if (this->fraction > 0.0f)
+    {
+        nvgBeginPath(vg);
+        nvgArc(vg, cx, cy, radius, start, start + 2.0f * NVG_PI * this->fraction, NVG_CW);
+        nvgStrokeWidth(vg, thickness);
+        nvgLineCap(vg, NVG_ROUND);
+        nvgStrokeColor(vg, ctx->theme.getColor("aurore/accent"));
+        nvgStroke(vg);
+    }
+
+    // The share in the middle of it: the number is what is read first
+    const std::string text = std::to_string(static_cast<int>(std::lround(this->fraction * 100.0f))) + "%";
+    nvgFontFaceId(vg, aurore::Application::getDefaultFont());
+    nvgFontSize(vg, radius * 0.78f);
+    nvgTextAlign(vg, NVG_ALIGN_CENTER | NVG_ALIGN_MIDDLE);
+    nvgFillColor(vg, ctx->theme.getColor("aurore/text"));
+    nvgText(vg, cx, cy, text.c_str(), nullptr);
+}
+
+Sparkline::Sparkline()
+{
+    this->setHeight(aurore::dp(34));
+    this->setGrow(0);
+}
+
+void Sparkline::add(double bytesPerSecond)
+{
+    this->samples.push_back(std::max(bytesPerSecond, 0.0));
+    while (this->samples.size() > 30)
+        this->samples.pop_front();
+    this->invalidate();
+}
+
+void Sparkline::clear()
+{
+    this->samples.clear();
+    this->invalidate();
+}
+
+void Sparkline::draw(NVGcontext* vg, float x, float y, float width, float height, aurore::Style style,
+    aurore::FrameContext* ctx)
+{
+    if (this->samples.size() < 2 || width <= 0.0f || height <= 0.0f)
+        return;
+
+    double peak = 0.0;
+    for (double sample : this->samples)
+        peak = std::max(peak, sample);
+    if (peak <= 0.0)
+        return;
+
+    // Thirty seconds across the strip, the newest at its right edge: a window
+    // that is only part full sits at the right, as a scrolling graph would
+    const float step   = width / 29.0f;
+    const float startX = x + width - step * static_cast<float>(this->samples.size() - 1);
+    const auto point = [&](size_t i)
+    {
+        return std::pair<float, float> { startX + step * static_cast<float>(i),
+            y + height - static_cast<float>(this->samples[i] / peak) * (height - 2.0f) - 1.0f };
+    };
+
+    nvgBeginPath(vg);
+    nvgMoveTo(vg, startX, y + height);
+    for (size_t i = 0; i < this->samples.size(); i++)
+    {
+        const auto [px, py] = point(i);
+        nvgLineTo(vg, px, py);
+    }
+    nvgLineTo(vg, startX + step * static_cast<float>(this->samples.size() - 1), y + height);
+    nvgClosePath(vg);
+    NVGcolor area = ctx->theme.getColor("aurore/accent");
+    area.a        = 0.22f;
+    nvgFillColor(vg, area);
+    nvgFill(vg);
+
+    nvgBeginPath(vg);
+    for (size_t i = 0; i < this->samples.size(); i++)
+    {
+        const auto [px, py] = point(i);
+        if (i == 0)
+            nvgMoveTo(vg, px, py);
+        else
+            nvgLineTo(vg, px, py);
+    }
+    nvgStrokeWidth(vg, aurore::dp(2));
+    nvgLineJoin(vg, NVG_ROUND);
+    nvgLineCap(vg, NVG_ROUND);
+    nvgStrokeColor(vg, ctx->theme.getColor("aurore/accent"));
+    nvgStroke(vg);
+}
+
 ProgressDialog::ProgressDialog(const std::string& title)
     : aurore::Dialog([&title]()
         {
@@ -414,22 +538,53 @@ ProgressDialog::ProgressDialog(const std::string& title)
     if (!content)
         return;
 
-    this->stageLabel = new aurore::Label();
-    this->stageLabel->setMarginTop(aurore::dp(14));
-    content->addView(this->stageLabel);
+    // The ring, and beside it what is happening: the stage, how fast, how
+    // long it has left, and the bytes
+    auto* row = new aurore::Box(aurore::Axis::ROW);
+    row->setGap(aurore::dp(20));
+    row->setMarginTop(aurore::dp(16));
+    row->setAlignItems(aurore::AlignItems::CENTER);
 
-    this->stageBar = new Bar();
-    this->stageBar->setMarginTop(aurore::dp(6));
-    content->addView(this->stageBar);
+    this->ring = new Ring();
+    row->addView(this->ring);
+
+    auto* words = new aurore::Box(aurore::Axis::COLUMN);
+    words->setGrow(1);
+    words->setWidth(0);
+    words->setGap(aurore::dp(5));
+
+    this->stageLabel = new aurore::Label();
+    this->stageLabel->setFontSize(21);
+    words->addView(this->stageLabel);
+
+    this->speed = new aurore::Label();
+    this->speed->setFontSize(20);
+    {
+        NVGcolor accent = aurore::Application::getTheme().getColor("aurore/accent");
+        this->speed->setTextColor(accent);
+    }
+    words->addView(this->speed);
 
     this->detail = new aurore::Label();
     this->detail->setFontSize(16);
-    this->detail->setMarginTop(aurore::dp(4));
-    content->addView(this->detail);
+    {
+        NVGcolor quiet = aurore::Application::getTheme().getColor("aurore/text");
+        quiet.a        = 0.7f;
+        this->detail->setTextColor(quiet);
+    }
+    words->addView(this->detail);
+
+    row->addView(words);
+    content->addView(row);
+
+    // The last thirty seconds, under the ring it belongs to
+    this->spark = new Sparkline();
+    this->spark->setMarginTop(aurore::dp(10));
+    content->addView(this->spark);
 
     this->overall = new aurore::Label();
     this->overall->setFontSize(16);
-    this->overall->setMarginTop(aurore::dp(18));
+    this->overall->setMarginTop(aurore::dp(14));
     content->addView(this->overall);
 
     this->overallBar = new Bar();
@@ -466,14 +621,23 @@ void ProgressDialog::setStage(const std::string& label, float from, float to)
     this->to   = to;
     if (this->stageLabel)
         this->stageLabel->setText(label);
+
+    // A new stage is a new measurement: the last one's rate says nothing
+    // about how fast this one will go
+    if (this->speed)
+        this->speed->setText("");
+    if (this->spark)
+        this->spark->clear();
+    this->sampled = false;
+
     this->setStageFraction(0.0f);
 }
 
 void ProgressDialog::setStageFraction(float value)
 {
     const float clamped = std::clamp(value, 0.0f, 1.0f);
-    if (this->stageBar)
-        this->stageBar->setFraction(clamped);
+    if (this->ring)
+        this->ring->setFraction(clamped);
 
     const float whole = this->from + (this->to - this->from) * clamped;
     if (this->overallBar)
@@ -483,6 +647,54 @@ void ProgressDialog::setStageFraction(float value)
         char line[32];
         std::snprintf(line, sizeof(line), "Overall %d%%", static_cast<int>(whole * 100.0f));
         this->overall->setText(line);
+    }
+}
+
+void ProgressDialog::setTransfer(uint64_t done, uint64_t total, double rate)
+{
+    if (total > 0)
+        this->setStageFraction(static_cast<float>(static_cast<double>(done) / static_cast<double>(total)));
+
+    // The rate, and the time it leaves: both only said once there is a rate
+    if (this->speed)
+    {
+        if (rate <= 1.0)
+        {
+            this->speed->setText("");
+        }
+        else
+        {
+            std::string line = relay::files::humanRate(rate);
+            if (total > done)
+            {
+                const double seconds = static_cast<double>(total - done) / rate;
+                std::string left;
+                if (seconds < 1.0)
+                    left = "a moment left";
+                else if (seconds < 60.0)
+                    left = std::to_string(static_cast<int>(std::ceil(seconds))) + "s left";
+                else if (seconds < 3600.0)
+                    left = std::to_string(static_cast<int>(seconds) / 60) + "m " +
+                           std::to_string(static_cast<int>(seconds) % 60) + "s left";
+                else
+                    left = std::to_string(static_cast<int>(seconds) / 3600) + "h " +
+                           std::to_string((static_cast<int>(seconds) % 3600) / 60) + "m left";
+                line += "   ·   " + left;
+            }
+            this->speed->setText(line);
+        }
+    }
+
+    if (!this->spark)
+        return;
+
+    // One sample a second, however often the transfer reports in
+    const auto now = std::chrono::steady_clock::now();
+    if (!this->sampled || std::chrono::duration_cast<std::chrono::milliseconds>(now - this->sampledAt).count() >= 1000)
+    {
+        this->sampledAt = now;
+        this->sampled   = true;
+        this->spark->add(rate);
     }
 }
 
@@ -806,6 +1018,8 @@ void download(const std::string& url, const std::string& suggested, uint64_t siz
                 if (dialog->cancelled)
                     cancel->store(true);
 
+                // The bytes alone are what the ring says; the line under it
+                // is what a person reads
                 std::string line = files::human(state.done);
                 if (state.total > 0)
                     line += " of " + files::human(state.total);
@@ -815,13 +1029,10 @@ void download(const std::string& url, const std::string& suggested, uint64_t siz
                 if (line != lastLine)
                 {
                     lastLine = line;
-                    const float fraction = state.total > 0
-                                               ? static_cast<float>(state.done) / static_cast<float>(state.total)
-                                               : 0.0f;
-                    aurore::sync([dialog, line, fraction]()
+                    aurore::sync([dialog, line, state]()
                         {
                         dialog->setDetail(line);
-                        dialog->setStageFraction(fraction);
+                        dialog->setTransfer(state.done, state.total, state.rate);
                         });
                 }
             };
