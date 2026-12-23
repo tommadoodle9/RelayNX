@@ -119,7 +119,7 @@ cancel, changed file). It must stay green.
 
 ## To be continued — the UI list
 
-Status: **1-10 and 12 done**. Work down in this order, shipping a build after
+Status: **1-11 and 12 done**. Work down in this order, shipping a build after
 each.
 
 1. ~~Title page instead of a dialog — cover, version, size, where it lives, DLC
@@ -140,7 +140,8 @@ each.
    (`grid_density` in `config.json`; the Library's pill, or Y there)
 10. ~~Footer hints per screen, chevrons on rows that open~~ **done**
    (X rows/covers and Y tighter/roomier on Library, Y look again on Install)
-11. A wide cover image for the app (repo banner, boot screen)
+11. ~~A wide cover image for the app (repo banner, boot screen)~~ **done**
+    (`resources/img/banner.png`, drawn by `tools/make_banner.py`)
 12. ~~Per-tab headers~~ **done**
 13. Live job card in the rail footer (current install and rate, from any tab)
 14. Colour-coded states: green installed, amber update, red broken

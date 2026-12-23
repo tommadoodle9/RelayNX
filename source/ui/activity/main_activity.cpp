@@ -85,19 +85,14 @@ SplashActivity::SplashActivity()
     column->setAlignItems(aurore::AlignItems::CENTER);
     column->setJustifyContent(aurore::JustifyContent::CENTER);
 
-    auto* mark = new aurore::Image();
-    mark->setImageFromFile(MARK_PATH);
-    mark->setWidth(aurore::dp(188));
-    mark->setHeight(aurore::dp(188));
-    mark->setCornerRadius(aurore::dp(40));
-    column->addView(mark);
-
-    auto* name = new aurore::Label();
-    name->setText("Relay NX");
-    name->setFontSize(46);
-    name->setHorizontalAlign(aurore::HorizontalAlign::CENTER);
-    name->setMarginTop(aurore::dp(28));
-    column->addView(name);
+    // The app's own wide cover: the mark and the name together, as the
+    // repository's front page has them
+    auto* cover = new aurore::Image();
+    cover->setImageFromFile(WIDE_PATH);
+    cover->setWidth(aurore::dp(880));
+    cover->setHeight(aurore::dp(293));
+    cover->setCornerRadius(aurore::dp(18));
+    column->addView(cover);
 
     auto* note = new aurore::Label();
     note->setText("Getting the console ready…");

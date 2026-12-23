@@ -33,6 +33,8 @@ constexpr const char* MAIN_XML = R"xml(
 
 /// The app's own mark, as its own resources carry it.
 constexpr const char* MARK_PATH = "romfs:/img/relaynx_icon.jpg";
+/// And the wide cover, drawn by tools/make_banner.py
+constexpr const char* WIDE_PATH = "romfs:/img/banner.png";
 
 class MainActivity : public aurore::Activity
 {

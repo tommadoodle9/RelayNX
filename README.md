@@ -1,3 +1,5 @@
+![Relay NX — homebrew and games, from your catalogues, onto the card](resources/img/banner.png)
+
 # Relay NX
 
 A homebrew installer and library for the Nintendo Switch, drawn the way the
