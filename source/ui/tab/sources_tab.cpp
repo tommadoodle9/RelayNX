@@ -781,6 +781,13 @@ class CatalogView : public aurore::Box
         this->source.onSelect = [this](const Row& row)
         { this->choose(row); };
 
+        // Registered once: an action added on every rebuild would be a second
+        // "Options" in the foot for every page turned
+        this->registerAction("Options", aurore::BUTTON_Y, [this](aurore::View*)
+            {
+            this->optionsOnFocused();
+            return true; });
+
         this->fetch(false);
     }
 
@@ -1218,11 +1225,6 @@ class CatalogView : public aurore::Box
 
         this->buildPager(this->pagerBottom, pages, page);
         this->registerPageKeys(pages, page);
-
-        this->registerAction("Options", aurore::BUTTON_Y, [this](aurore::View*)
-            {
-            this->optionsOnFocused();
-            return true; });
         if (!this->adapter.empty())
             header += "  ·  " + this->adapter;
         if (!this->search.empty())

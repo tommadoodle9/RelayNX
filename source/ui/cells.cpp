@@ -375,10 +375,6 @@ void Page::willAppear(bool resetState)
 {
     aurore::Box::willAppear(resetState);
 
-    // A page arrives rather than appears: a short rise, the way the console
-    // moves between one screen and the next
-    ::motion::reveal(this, 8.0f, 170);
-
     // The rail is drawn over the page rather than beside it, so the page starts
     // after it. Measured when the rail already has a frame, and taken from its
     // width until it does.
@@ -546,6 +542,11 @@ void SnappingGrid::setRowStep(float step)
 void SnappingGrid::frame(aurore::FrameContext* ctx)
 {
     aurore::RecyclingGrid::frame(ctx);
+
+    // The settle and the acceleration are parked until the console has had a
+    // look at them: both move the scroll under the focus, and a grid that
+    // cannot be scrolled back to its first row is worse than a slow one
+    return;
 
     const aurore::Time now = aurore::getCPUTimeUsec();
     const float offset     = this->getScrollOffset();
@@ -1795,7 +1796,6 @@ void pushScreen(aurore::View* content, const std::string& title)
 {
     auto* frame = new aurore::AppletFrame(content);
     frame->setTitle(title);
-    ::motion::reveal(content, 10.0f, 180);
     aurore::Application::pushActivity(new aurore::Activity(frame), aurore::TransitionAnimation::FADE);
 }
 
