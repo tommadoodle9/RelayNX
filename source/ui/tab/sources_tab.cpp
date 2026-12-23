@@ -3,6 +3,7 @@
 
 #include "ui/tab/sources_tab.hpp"
 
+#include "core/backlog.hpp"
 #include "core/config.hpp"
 #include "core/files.hpp"
 #include "core/http.hpp"
@@ -11,6 +12,8 @@
 #include "core/package.hpp"
 #include "core/covers.hpp"
 #include "core/sources.hpp"
+
+#include <aurore/cadran/ui/ui.hpp>
 
 namespace relay::ui
 {
@@ -585,8 +588,9 @@ class CoverCell : public aurore::RecyclingGridItem
         nvgStroke(vg);
     }
 
-    void show(const std::string& titleId, const std::string& title, const std::string& art)
+    void show(size_t index, const std::string& titleId, const std::string& title, const std::string& art)
     {
+        this->index   = index;
         this->titleId = titleId;
         this->caption->setText(title);
 
@@ -641,9 +645,13 @@ class CoverCell : public aurore::RecyclingGridItem
         }
     }
 
+    /// Which of the page's items this is: what Y on it acts on
+    size_t getIndex() const { return this->index; }
+
     void prepareForReuse() override
     {
         this->shown = false;
+        this->index = 0;
         this->titleId.clear();
         this->picture->clear();
         this->caption->setText("");
@@ -653,6 +661,7 @@ class CoverCell : public aurore::RecyclingGridItem
     aurore::Image* picture = nullptr;
     aurore::Label* caption = nullptr;
     std::string titleId;
+    size_t index = 0;
     bool shown  = false;
     int ticks   = 0;
     std::shared_ptr<bool> alive = std::make_shared<bool>(true);
@@ -675,7 +684,7 @@ class CoverSource : public aurore::RecyclingGridDataSource
             return cell;
 
         const sources::Item& item = (*this->items)[this->indices[index]];
-        cell->show(item.titleId.empty() ? item.filename : item.titleId, item.title, item.art);
+        cell->show(this->indices[index], item.titleId.empty() ? item.filename : item.titleId, item.title, item.art);
         return cell;
     }
 
@@ -1147,6 +1156,48 @@ class CatalogView : public aurore::Box
         this->rebuild();
     }
 
+    /// Y on the cover the stick is on: the three things worth doing with a
+    /// package without leaving the grid
+    void optionsOnFocused()
+    {
+        aurore::View* focus = aurore::Application::getCurrentFocus();
+        while (focus && !dynamic_cast<CoverCell*>(focus))
+            focus = focus->getParent();
+
+        auto* cell = dynamic_cast<CoverCell*>(focus);
+        if (!cell || cell->getIndex() >= this->all.size())
+            return;
+
+        const sources::Item item = this->all[cell->getIndex()];
+        const bool kept          = relay::backlog::contains(item.url);
+
+        std::vector<::ui::Choice> choices;
+        choices.push_back(::ui::Choice("Install now", [item]() { download(item.url, item.filename, item.size); },
+            "download", item.size > 0 ? files::human(item.size) : ""));
+        choices.push_back(
+            ::ui::Choice("What is inside", [item]() { inspectRemote(item.url); }, "search", "The package's index"));
+        choices.push_back(::ui::Choice(kept ? "Take off the backlog" : "Keep for later",
+            [item, kept]()
+            {
+                if (kept)
+                {
+                    relay::backlog::remove(item.url);
+                    toast("Taken off the backlog");
+                    return;
+                }
+                relay::backlog::Item entry;
+                entry.title    = item.title;
+                entry.url      = item.url;
+                entry.filename = item.filename;
+                entry.size     = item.size;
+                relay::backlog::add(entry);
+                toast("Kept in the backlog");
+            },
+            kept ? "trash" : "save", kept ? "It is waiting there now" : "It waits on the Install tab"));
+
+        ::ui::pick_actions(item.title, choices, "What to do with it");
+    }
+
     void rebuild()
     {
         this->source.clear();
@@ -1165,6 +1216,11 @@ class CatalogView : public aurore::Box
 
         this->buildPager(this->pagerBottom, pages, page);
         this->registerPageKeys(pages, page);
+
+        this->registerAction("Options", aurore::BUTTON_Y, [this](aurore::View*)
+            {
+            this->optionsOnFocused();
+            return true; });
         if (!this->adapter.empty())
             header += "  ·  " + this->adapter;
         if (!this->search.empty())

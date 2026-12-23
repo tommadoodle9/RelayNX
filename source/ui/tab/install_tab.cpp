@@ -4,6 +4,7 @@
 
 #include "ui/tab/install_tab.hpp"
 
+#include "core/backlog.hpp"
 #include "core/config.hpp"
 #include "core/package.hpp"
 #include "core/files.hpp"
@@ -35,6 +36,7 @@ constexpr int ROW_RESCAN  = 4;
 constexpr int ROW_INSPECT = 5;
 constexpr int ROW_CONVERT = 6;
 constexpr int ROW_INSTALL = 7;
+constexpr int ROW_BACKLOG = 8;
 
 std::string kindLine(const package::Package& item)
 {
@@ -538,6 +540,24 @@ void InstallTab::reload()
         this->source.add(section, row);
     }
 
+    // What was kept in a catalogue for later, waiting to be taken
+    const std::vector<backlog::Item> kept = backlog::all();
+    if (!kept.empty())
+    {
+        const int waiting = this->source.addSection("Kept for later");
+        for (size_t i = 0; i < kept.size(); i++)
+        {
+            Row row;
+            row.title   = kept[i].title;
+            row.detail  = "Press to install it" + (kept[i].size > 0 ? "   ·   " + files::human(kept[i].size) : "");
+            row.badge   = "waiting";
+            row.tone    = Tone::Warn;
+            row.payload = ROW_BACKLOG * 1000 + static_cast<int>(i);
+            row.opens   = true;
+            this->source.add(waiting, row);
+        }
+    }
+
     int actions = this->source.addSection("Install");
     Row link;
     link.title   = "Install from a link…";
@@ -632,6 +652,20 @@ void InstallTab::choose(const Row& row)
     if (row.payload == ROW_RESCAN)
     {
         this->reload();
+        return;
+    }
+    if (row.payload / 1000 == ROW_BACKLOG)
+    {
+        const std::vector<backlog::Item> kept = backlog::all();
+        const size_t index                    = static_cast<size_t>(row.payload % 1000);
+        if (index >= kept.size())
+            return;
+
+        const backlog::Item item = kept[index];
+        // It leaves the backlog once it is fetched: what is kept here is a
+        // note to come back to, not a second copy of the package
+        backlog::remove(item.url);
+        download(item.url, item.filename, item.size, [this]() { this->reload(); });
         return;
     }
 

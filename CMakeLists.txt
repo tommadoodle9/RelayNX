@@ -32,6 +32,7 @@ set(PROJECT_RESOURCES ${CMAKE_CURRENT_SOURCE_DIR}/resources)
 set(RELAY_SRC
         source/main.cpp
         source/app.cpp
+        source/core/backlog.cpp
         source/core/config.cpp
         source/core/console.cpp
         source/core/covers.cpp
