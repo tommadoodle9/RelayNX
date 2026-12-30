@@ -224,6 +224,15 @@ int RowList::focusedPlace()
     return -1;
 }
 
+const Row* RowList::focusedRow()
+{
+    const int at = this->focusedPlace();
+    if (at < 0 || this->places[static_cast<size_t>(at)].row < 0)
+        return nullptr;
+    const Place place = this->places[static_cast<size_t>(at)];
+    return &this->source->sections[static_cast<size_t>(place.section)].rows[static_cast<size_t>(place.row)];
+}
+
 void RowList::reloadData()
 {
     const int focused = this->focusedPlace();
@@ -535,6 +544,20 @@ CoverTile::CoverTile()
     this->state->setMargins(aurore::dp(3), aurore::dp(4), aurore::dp(4), aurore::dp(4));
     this->addView(this->state);
 
+    this->tick = new aurore::Box(aurore::Axis::ROW);
+    this->tick->setPositionType(aurore::PositionType::ABSOLUTE);
+    this->tick->setPositionTop(aurore::dp(TILE_PAD + 8));
+    this->tick->setPositionRight(aurore::dp(TILE_PAD + 8));
+    this->tick->setWidth(aurore::dp(34));
+    this->tick->setHeight(aurore::dp(34));
+    this->tick->setCornerRadius(aurore::dp(17));
+    this->tick->setAlignItems(aurore::AlignItems::CENTER);
+    this->tick->setJustifyContent(aurore::JustifyContent::CENTER);
+    this->tick->setThemeColor("backgroundColor", "cadran/teal_fill");
+    this->tick->addView(kit::icon("check", 20, "cadran/navy"));
+    this->tick->setVisibility(aurore::Visibility::GONE);
+    this->addView(this->tick);
+
     // As on the home menu: what the stick is on comes forward a little
     this->setTransition("scale 120ms ease-out");
     this->setStateStyle(aurore::StyleState::FOCUS, "scale", "1.04");
@@ -545,6 +568,25 @@ void CoverTile::say(const std::string& name, const std::string& line, Tone tone)
     this->name->setText(name);
     this->state->setText(line);
     this->state->setThemeColor("textColor", inkOf(tone));
+}
+
+void CoverTile::setPicked(bool picked)
+{
+    this->picked = picked;
+    this->tick->setVisibility(picked ? aurore::Visibility::VISIBLE : aurore::Visibility::GONE);
+}
+
+void CoverTile::draw(NVGcontext* vg, float x, float y, float width, float height, aurore::Style style,
+    aurore::FrameContext* ctx)
+{
+    if (this->picked)
+    {
+        nvgBeginPath(vg);
+        nvgRoundedRect(vg, x, y, width, height, aurore::dp(20));
+        nvgFillColor(vg, this->a(ctx->theme["cadran/surf2"]));
+        nvgFill(vg);
+    }
+    aurore::RecyclingGridItem::draw(vg, x, y, width, height, style, ctx);
 }
 
 void CoverTile::cacheForReuse()

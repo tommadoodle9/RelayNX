@@ -93,6 +93,9 @@ class RowList : public aurore::ScrollingFrame
     /// the line it was on, or the nearest one left.
     void reloadData();
 
+    /// The line the focus is on, nullptr when it is elsewhere.
+    const Row* focusedRow();
+
     /// For a list that is the only owner of what it shows.
     void own(std::unique_ptr<ListSource> source);
 
@@ -191,12 +194,18 @@ class CoverTile : public aurore::RecyclingGridItem
     CoverTile();
     CoverArt* art() { return this->cover; }
     void say(const std::string& name, const std::string& line, Tone tone);
+    /// Ticked: one of several to act on together.
+    void setPicked(bool picked);
+    void draw(NVGcontext* vg, float x, float y, float width, float height, aurore::Style style,
+        aurore::FrameContext* ctx) override;
     void cacheForReuse() override;
 
   private:
     CoverArt* cover      = nullptr;
     aurore::Label* name  = nullptr;
     aurore::Label* state = nullptr;
+    aurore::Box* tick    = nullptr;
+    bool picked          = false;
 };
 
 /// A shelf of square covers, as many across as asked, each tile as tall as

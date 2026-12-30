@@ -30,6 +30,8 @@
 #include <deque>
 #include <fstream>
 #include <map>
+#include <set>
+#include <thread>
 
 namespace relay::ui
 {
@@ -1305,6 +1307,8 @@ void installSet(const std::string& title, const std::vector<sources::Item>& part
         int done = 0;
         std::string failures;
         std::string trail;
+        std::set<std::string> seen;    // the titles tried so far
+        std::set<std::string> missing; // the ones whose first part failed
 
         for (size_t i = 0; i < parts.size() && !cancel->load(); i++)
         {
@@ -1313,9 +1317,30 @@ void installSet(const std::string& title, const std::vector<sources::Item>& part
             sayStage(dialog, alive, part.title + "  ·  " + std::to_string(i + 1) + " of " + std::to_string(parts.size()),
                 each * static_cast<float>(i), each * static_cast<float>(i + 1));
 
-            const install::Installed made = install::installFromUrl(part.url, headersFor(part.url),
-                [dialog, alive](const std::string& line) { say(dialog, alive, line); }, true,
-                [dialog, alive](float value) { sayProgress(dialog, alive, value); });
+            // An update or an add-on has nothing to go on without its game
+            if (!part.titleId.empty() && missing.contains(part.titleId))
+            {
+                failures += part.title + ": skipped, since the game did not go in\n";
+                continue;
+            }
+
+            const auto once = [&]()
+            {
+                return install::installFromUrl(part.url, headersFor(part.url),
+                    [dialog, alive](const std::string& line) { say(dialog, alive, line); }, true,
+                    [dialog, alive](float value) { sayProgress(dialog, alive, value); });
+            };
+            install::Installed made = once();
+            if (!made.ok && !cancel->load())
+            {
+                // One more go, after a breath: a shop that drops a range in
+                // the middle is not a reason to give up on the title
+                std::this_thread::sleep_for(std::chrono::seconds(3));
+                made = once();
+            }
+            const bool leads = part.titleId.empty() || seen.insert(part.titleId).second;
+            if (!made.ok && leads && !part.titleId.empty())
+                missing.insert(part.titleId);
 
             trail += part.title + ": " + (made.ok ? "ok" : made.error) + "\n" + made.steps + "\n";
             if (made.ok)

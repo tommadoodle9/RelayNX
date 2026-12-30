@@ -162,10 +162,30 @@ int tour(aurore::test::Harness& harness, const std::string& folder)
         shot("15-catalogue-options");
         harness.tap(aurore::BUTTON_B);
         harness.tap(aurore::BUTTON_X);
+        harness.tap(aurore::BUTTON_RIGHT);
+        harness.tap(aurore::BUTTON_X);
+        harness.tap(aurore::BUTTON_RB);
+        breathe(harness, 20);
+        harness.tap(aurore::BUTTON_X);
+        walk(harness, aurore::BUTTON_DOWN, 2);
+        harness.tap(aurore::BUTTON_X);
+        breathe(harness, 5);
+        shot("19-picked");
+        harness.tap(aurore::BUTTON_START);
+        breathe(harness, 5);
+        shot("20-picked-sheet");
+        harness.tap(aurore::BUTTON_B);
+        harness.tap(aurore::BUTTON_LB);
+        breathe(harness, 20);
+        shot("21-picked-first-page");
+        harness.tap(aurore::BUTTON_B);
+        shot("22-picked-cleared");
+        harness.tap(aurore::BUTTON_Y);
         breathe(harness, 5);
         shot("16-catalogue-search");
         harness.tap(aurore::BUTTON_B);
         harness.tap(aurore::BUTTON_B);
+        shot("23-catalogue-left");
     }
 
     {

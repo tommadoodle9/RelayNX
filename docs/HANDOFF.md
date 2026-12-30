@@ -202,6 +202,9 @@ preview before it goes on the card.
 - The catalogue shows games. `CatalogView::gather()` puts a game's update and
   add-ons under it by title id; `titles::baseOf()` and `partOf()` are the only
   place ids are taken apart (an add-on's is its game's plus 0x1000).
+- In a catalogue X ticks a game (`Game::picked`, kept across pages and
+  searches, gone on Reload), + or the Install pill takes them all through
+  `installSet()`, Y searches, and B clears the ticks before it goes back.
 - `aurore::async` is one thread, shared by installs and every read. Covers go
   on the picture thread, so they load during an install; a catalogue or the
   library read opened during one waits for it.

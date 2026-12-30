@@ -519,6 +519,7 @@ struct Game
     std::string id; ///< the game's own title id, "" when the source has none
     std::string name;
     std::vector<size_t> parts; ///< in the order they are installed
+    bool picked = false;       ///< ticked, to be installed with the others
 };
 
 titles::Part partOf(const sources::Item& item)
@@ -568,6 +569,7 @@ class GameShelf : public aurore::RecyclingGridDataSource
             line += (line.empty() ? "" : "  ·  ") + std::to_string(addOns) + " DLC";
         tile->art()->showTitle(game.id, game.name, art);
         tile->say(game.name, line.empty() && updates > 0 ? "Update" : line, Tone::None);
+        tile->setPicked(game.picked);
         return tile;
     }
 
@@ -607,10 +609,14 @@ class CatalogView : public aurore::Box
         this->status->setMarginLeft(aurore::dp(8));
         toolbar->addView(this->status);
 
+        this->installPill = new Pill("download", "", [this]() { this->askInstallPicked(); }, true);
+        this->installPill->setVisibility(aurore::Visibility::GONE);
+        toolbar->addView(this->installPill);
         this->signInPill = new Pill("user", "Sign in", [this]() { this->askSignIn(); }, true);
         this->signInPill->setVisibility(aurore::Visibility::GONE);
         toolbar->addView(this->signInPill);
-        toolbar->addView(new Pill("refresh", "Reload", [this]() { this->fetch(true); }));
+        this->reloadPill = new Pill("refresh", "Reload", [this]() { this->fetch(true); });
+        toolbar->addView(this->reloadPill);
 
         this->pager = new aurore::Box(aurore::Axis::ROW);
         this->pager->setAlignItems(aurore::AlignItems::CENTER);
@@ -640,7 +646,25 @@ class CatalogView : public aurore::Box
         this->source.onSelect = [this](const Row& row)
         { this->choose(row); };
 
-        this->registerAction("Search", aurore::BUTTON_X, [this](aurore::View*)
+        // Ticking belongs to the games, so its hint shows only while the
+        // focus is on one; what is done with the ticked ones is anywhere
+        for (aurore::View* games : { static_cast<aurore::View*>(this->grid), static_cast<aurore::View*>(this->list) })
+            games->registerAction("Select", aurore::BUTTON_X, [this](aurore::View*)
+                {
+                this->pickFocused();
+                return true; });
+        this->registerAction("Install selected", aurore::BUTTON_START, [this](aurore::View*)
+            {
+            this->askInstallPicked();
+            return true; });
+        this->registerAction("Clear", aurore::BUTTON_B, [this](aurore::View*)
+            {
+            // Nothing ticked: B is the way back, as everywhere
+            if (this->picked == 0)
+                return false;
+            this->clearPicked();
+            return true; });
+        this->registerAction("Search", aurore::BUTTON_Y, [this](aurore::View*)
             {
             this->askSearch();
             return true; });
@@ -653,6 +677,7 @@ class CatalogView : public aurore::Box
             this->turn(1);
             return true; });
 
+        this->showPicked();
         this->fetch(false);
     }
 
@@ -695,6 +720,168 @@ class CatalogView : public aurore::Box
             return true; });
         field->addGestureRecognizer(new aurore::TapGestureRecognizer(field));
         return field;
+    }
+
+    /// The game the focus is on, as a position in `games`; -1 for none
+    int focusedGame()
+    {
+        if (const Row* row = this->list->focusedRow())
+            return row->payload;
+        for (aurore::View* at = aurore::Application::getCurrentFocus(); at; at = at->hasParent() ? at->getParent() : nullptr)
+            if (auto* tile = dynamic_cast<CoverTile*>(at))
+            {
+                const size_t place = this->page * PER_PAGE + tile->getIndex();
+                return place < this->matched.size() ? static_cast<int>(this->matched[place]) : -1;
+            }
+        return -1;
+    }
+
+    void pickFocused()
+    {
+        const int at = this->focusedGame();
+        if (at >= 0 && static_cast<size_t>(at) < this->games.size())
+            this->pick(static_cast<size_t>(at));
+    }
+
+    void pick(size_t at)
+    {
+        Game& game            = this->games[at];
+        const std::string ext = paths::extension(this->all[game.parts.front()].filename);
+        if (ext != "nsp" && ext != "nsz" && ext != "xci" && ext != "xcz")
+        {
+            toast("Only games can be selected");
+            return;
+        }
+        game.picked = !game.picked;
+        this->showPicked();
+    }
+
+    void clearPicked()
+    {
+        for (Game& game : this->games)
+            game.picked = false;
+        this->showPicked();
+    }
+
+    /// The ticks on screen, the button that acts on them, and the hints
+    void showPicked()
+    {
+        size_t picked  = 0;
+        this->pickedBytes = 0;
+        for (const Game& game : this->games)
+            if (game.picked)
+            {
+                picked++;
+                for (size_t part : game.parts)
+                    this->pickedBytes += this->all[part].size;
+            }
+
+        // In place: filling the shelf again would scroll it back to the top
+        for (size_t i = 0; i < this->shelf->games.size(); i++)
+        {
+            Game& shown  = this->shelf->games[i];
+            shown.picked = this->games[this->matched[this->page * PER_PAGE + i]].picked;
+            if (auto* tile = static_cast<CoverTile*>(this->grid->getGridItemByIndex(i)))
+                tile->setPicked(shown.picked);
+        }
+        if (this->list->getVisibility() == aurore::Visibility::VISIBLE && !this->matched.empty())
+        {
+            this->source.clear();
+            this->fillRows(this->page * PER_PAGE, std::min((this->page + 1) * PER_PAGE, this->matched.size()));
+            this->list->reloadData();
+        }
+
+        // The button goes away with the last tick: a focus on it goes back
+        // to the games rather than staying on something no longer there
+        const bool any = picked > 0;
+        if (!any && holdsFocus(this->installPill))
+            aurore::Application::giveFocus(this->grid->getVisibility() == aurore::Visibility::VISIBLE
+                                               ? static_cast<aurore::View*>(this->grid)
+                                               : this->list);
+        this->installPill->setText("Install " + std::to_string(picked));
+        this->installPill->setVisibility(any ? aurore::Visibility::VISIBLE : aurore::Visibility::GONE);
+        this->reloadPill->setVisibility(any ? aurore::Visibility::GONE : aurore::Visibility::VISIBLE);
+        this->setActionAvailable(aurore::BUTTON_START, any);
+        this->setActionHidden(aurore::BUTTON_START, !any);
+        this->updateActionHint(aurore::BUTTON_B, any ? "Clear" : "Back");
+        this->picked = picked;
+        this->sayStatus();
+        aurore::Application::getGlobalHintsUpdateEvent()->fire();
+    }
+
+    void sayStatus()
+    {
+        const std::string found = count(this->matched.size(), "title", "titles");
+        if (this->picked > 0)
+            this->status->setText(std::to_string(this->picked) + " selected" +
+                                  (this->pickedBytes > 0 ? "  ·  " + files::human(this->pickedBytes) : ""));
+        else
+            this->status->setText(this->search.empty() ? found + ", A to Z" : found + " for “" + this->search + "”");
+    }
+
+    /// How much of each ticked game to take, then all of it as one job
+    void askInstallPicked()
+    {
+        std::vector<sources::Item> everything;
+        std::vector<sources::Item> updated;
+        std::vector<sources::Item> bare;
+        std::string first;
+        for (const Game& game : this->games)
+        {
+            if (!game.picked)
+                continue;
+            if (first.empty())
+                first = game.name;
+            for (size_t part : game.parts)
+            {
+                const sources::Item& item = this->all[part];
+                everything.push_back(item);
+                if (partOf(item) != titles::Part::AddOn)
+                    updated.push_back(item);
+                if (partOf(item) == titles::Part::Game)
+                    bare.push_back(item);
+            }
+        }
+        if (everything.empty())
+            return;
+
+        const std::string name = this->picked == 1 ? first : std::to_string(this->picked) + " games";
+        const auto weigh       = [](const std::vector<sources::Item>& parts)
+        {
+            uint64_t bytes = 0;
+            for (const sources::Item& part : parts)
+                bytes += part.size;
+            return bytes;
+        };
+        const auto start = [this, alive = this->alive, name, weigh](const std::vector<sources::Item>& parts)
+        {
+            return [this, alive, name, parts, bytes = weigh(parts)]()
+            {
+                const uint64_t free = files::freeSpace(Config::get().downloadDir);
+                if (free > 0 && bytes > free)
+                {
+                    notify("Not enough space", "That is " + files::human(bytes) + ", and the card has " +
+                                                   files::human(free) + " free. Take a few off and try again.");
+                    return;
+                }
+                if (*alive)
+                    this->clearPicked();
+                installSet(name, parts);
+            };
+        };
+
+        std::vector<::ui::Choice> choices;
+        choices.push_back(::ui::Choice(everything.size() > bare.size() ? "Everything" : "Install", start(everything),
+            "download", files::human(weigh(everything))));
+        if (updated.size() < everything.size() && updated.size() > bare.size())
+            choices.push_back(::ui::Choice("Games and updates", start(updated), "bolt", files::human(weigh(updated))));
+        if (!bare.empty() && bare.size() < everything.size())
+            choices.push_back(::ui::Choice("Just the games", start(bare), "gamepad", files::human(weigh(bare))));
+        choices.push_back(::ui::Choice("Clear the selection", [this, alive = this->alive]()
+            {
+            if (*alive)
+                this->clearPicked(); }, "trash", "", "More"));
+        ::ui::pick_actions("Install " + name, choices, "One after the other, in one go");
     }
 
     /// The keyboard, or what was looked for before: a word typed once with a
@@ -844,8 +1031,6 @@ class CatalogView : public aurore::Box
         const size_t begin = this->page * PER_PAGE;
         const size_t end   = std::min(begin + PER_PAGE, this->matched.size());
 
-        const std::string found = count(this->matched.size(), "title", "titles");
-        this->status->setText(this->search.empty() ? found + ", A to Z" : found + " for “" + this->search + "”");
         this->pageLabel->setText(std::to_string(this->page + 1) + " of " + std::to_string(this->pages()));
         this->pager->setVisibility(this->pages() > 1 ? aurore::Visibility::VISIBLE : aurore::Visibility::GONE);
 
@@ -875,6 +1060,7 @@ class CatalogView : public aurore::Box
         if (wasInside || !this->opened)
             aurore::Application::giveFocus(pictures ? static_cast<aurore::View*>(this->grid) : this->list);
         this->opened = this->opened || !this->all.empty();
+        this->showPicked();
     }
 
     static bool holdsFocus(aurore::View* view)
@@ -958,6 +1144,11 @@ class CatalogView : public aurore::Box
             row.detail  = game.parts.size() > 1 ? count(game.parts.size(), "file", "files")
                                                 : this->all[game.parts.front()].filename;
             row.badge   = size > 0 ? files::human(size) : this->all[game.parts.front()].version;
+            if (game.picked)
+            {
+                row.badge = "Selected";
+                row.tone  = Tone::Ok;
+            }
             row.thumb   = game.id;
             row.glyph   = "file";
             row.payload = static_cast<int>(this->matched[i]);
@@ -1031,6 +1222,14 @@ class CatalogView : public aurore::Box
             choices.push_back(::ui::Choice("Install", fetchOne(first), "download", sizeOf(first.size)));
 
         choices.push_back(::ui::Choice("Look inside", [first]() { inspectRemote(first.url); }, "eye", "", "More"));
+        if (const size_t at = static_cast<size_t>(std::find_if(this->games.begin(), this->games.end(),
+                [&game](const Game& one) { return one.parts == game.parts; }) - this->games.begin());
+            at < this->games.size())
+            choices.push_back(::ui::Choice(this->games[at].picked ? "Take off the selection" : "Select, to install with others",
+                [this, alive = this->alive, at]()
+                {
+                if (*alive)
+                    this->pick(at); }, "check", "", "More"));
         const bool kept = backlog::contains(first.url);
         choices.push_back(::ui::Choice(kept ? "Take off the later list" : "Keep for later", [first, kept]()
             {
@@ -1066,6 +1265,10 @@ class CatalogView : public aurore::Box
     aurore::Label* pageLabel   = nullptr;
     aurore::Box* pager         = nullptr;
     Pill* signInPill           = nullptr;
+    Pill* installPill          = nullptr;
+    Pill* reloadPill           = nullptr;
+    size_t picked              = 0;
+    uint64_t pickedBytes       = 0;
     std::vector<sources::Item> all;
     std::vector<Game> games;
     std::vector<size_t> matched;
