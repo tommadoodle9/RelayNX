@@ -14,139 +14,11 @@
 #include <string>
 #include <vector>
 
+#include "core/sources.hpp"
+#include "ui/rows.hpp"
+
 namespace relay::ui
 {
-
-/// What a line is worth, in colour: on the card and fine, something newer,
-/// or something wrong.
-enum class Tone
-{
-    None,
-    Ok,
-    Warn,
-    Bad,
-};
-
-/// What a thing is, in a line and a colour: the state its badge says.
-struct Verdict
-{
-    Tone tone = Tone::Ok;
-    std::string badge;
-};
-
-/// A line of a list: a title, what it is, and a value on the right.
-struct Row
-{
-    std::string title;
-    std::string detail;
-    std::string badge;
-    /// What the tab attached to this line: a position in its own vector
-    int payload = -1;
-    /// A line that opens a screen of its own: the chevron
-    bool opens = false;
-    /// A picture for the line, when it has one (an application's icon)
-    std::string icon;
-    /// A title id whose cover sits at the head of the line, when the cover is
-    /// kept on the card rather than an icon file
-    std::string thumb;
-    /// The colour of its badge: the state of the thing the line names
-    Tone tone = Tone::None;
-};
-
-/// The rows of a tab, in the order it wants them, under section headers.
-class ListSource : public aurore::RecyclerDataSource
-{
-  public:
-    struct Section
-    {
-        std::string title;
-        std::vector<Row> rows;
-    };
-
-    std::vector<Section> sections;
-    /// The line pressed, as it was given.
-    std::function<void(const Row&)> onSelect;
-
-    void clear();
-    /// A section (the first one is made when there is none).
-    int addSection(const std::string& title);
-    void add(int section, Row row);
-
-    int numberOfSections(aurore::RecyclerFrame* recycler) override;
-    int numberOfRows(aurore::RecyclerFrame* recycler, int section) override;
-    aurore::RecyclerCell* cellForRow(aurore::RecyclerFrame* recycler, aurore::IndexPath index) override;
-    std::string titleForHeader(aurore::RecyclerFrame* recycler, int section) override;
-    void didSelectRowAt(aurore::RecyclerFrame* recycler, aurore::IndexPath index) override;
-};
-
-/// An application in the library: its icon, its name, its version.
-class TitleCell : public aurore::RecyclerCell
-{
-  public:
-    TitleCell();
-
-    void setTitleRow(const std::string& title, const std::string& detail, const std::string& badge, const std::string& iconPath);
-    /// The same line with a kept cover at its head, read from the card once
-    /// and kept in memory while the list is looked at.
-    void setTitleRowWithCover(const std::string& title, const std::string& detail, const std::string& badge,
-        const std::string& titleId);
-
-    /// The badge's ink: what state the line is in.
-    void setTone(Tone tone);
-
-    ~TitleCell() override;
-    static aurore::RecyclerCell* create();
-
-    bool setBoundText(const std::string& text) override;
-
-  protected:
-    std::string getDefaultAccessibilityLabel() override;
-
-  private:
-    aurore::Label* title  = nullptr;
-    aurore::Label* detail = nullptr;
-    aurore::Label* badge  = nullptr;
-    aurore::Image* icon   = nullptr;
-    std::string iconShown;
-    std::string coverShown;
-    /// A cover fetched off the frame comes back to a cell that may be gone
-    std::shared_ptr<bool> alive = std::make_shared<bool>(true);
-};
-
-/// A tab's screen: a column that keeps its content clear of the rail.
-///
-/// Aurore lays a tab out beside its sidebar, but the default theme's sidebar
-/// draws wider than the space the frame reserves for it, so a page that takes
-/// the frame at its word slides under the rail. The page measures the rail
-/// from its own siblings on the first layout and pads itself by what is left,
-/// which holds as the theme, the text size or the screen change.
-class Page : public aurore::Box
-{
-  public:
-    Page();
-    ~Page() override;
-
-    void willAppear(bool resetState = false) override;
-
-    void onLayout() override;
-
-    /// For work started on another thread: the tab can be gone while the
-    /// work is still running, and the tab frame deletes it when it is.
-    std::shared_ptr<bool> token() const { return this->alive; }
-
-  private:
-    bool cleared = false;
-    std::shared_ptr<bool> alive = std::make_shared<bool>(true);
-};
-
-/// A list for `source`, with the cells the app registers on every list.
-aurore::RecyclerFrame* makeList(ListSource* source);
-/// The cells the app's lists ask for, registered once at start-up.
-void registerCells();
-
-/// A screen with nothing on it yet: what it is for, and the next step said
-/// plainly, so an empty page does not read as a broken one.
-aurore::View* emptyState(const std::string& icon, const std::string& title, const std::string& text);
 
 /// A message with a "Close" button.
 void notify(const std::string& title, const std::string& text);
@@ -154,8 +26,6 @@ void notify(const std::string& title, const std::string& text);
 /// A success, said and gone: a strip that needs no button.
 void toast(const std::string& text);
 
-/// A page's heading: its name large, a line under it in the console's voice.
-aurore::View* pageHeader(const std::string& title, const std::string& detail);
 /// A question with "Cancel" and `yes`.
 void confirm(const std::string& title, const std::string& text, const std::string& yes, std::function<void()> onYes);
 /// A dialog that stays open while work runs: give it a line as it moves, and
@@ -175,30 +45,12 @@ class Bar : public aurore::View
     float fraction = 0.0f;
 };
 
-/// A grid of covers that settles on whole rows, and crosses a long shelf
-/// faster the longer a direction is held: the console's own way with a
-/// library of a hundred and something.
-class SnappingGrid : public aurore::RecyclingGrid
-{
-  public:
-    /// One row and the space under it: what the scroll settles to.
-    void setRowStep(float step);
-    void frame(aurore::FrameContext* ctx) override;
-
-  private:
-    float step       = 0.0f;
-    float lastOffset = -1.0f;
-    aurore::Time stillSince = 0;
-    aurore::Time heldSince  = 0;
-    aurore::Time lastJump   = 0;
-};
-
 /// The art a title without a cover gets: its first letter on a tile of its
 /// own colour, so a shelf of games is never a shelf of holes.
 class LetterTile : public aurore::View
 {
   public:
-    LetterTile();
+    explicit LetterTile(float radius = 14.0f);
 
     /// What the tile is for: the letter, and the colour it is drawn in, both
     /// come from the name.
@@ -209,6 +61,7 @@ class LetterTile : public aurore::View
   private:
     std::string letter = "?";
     int shade          = 0;
+    float radius       = 14.0f;
 };
 
 /// A ring filled by how far one task is (0 to 1), its share written in the
@@ -303,6 +156,7 @@ class JobCard : public aurore::Box
 {
   public:
     JobCard();
+    ~JobCard() override;
     /// What the job is doing now. Called each frame; it says nothing new
     /// unless there is something new to say.
     void refresh();
@@ -317,6 +171,7 @@ class JobCard : public aurore::Box
     std::string titleShown;
     std::string stageShown;
     std::string factsShown;
+    aurore::VoidEvent::Subscription eachFrame;
 };
 
 /// The console's password keyboard, for a sign-in.
@@ -345,5 +200,13 @@ void inspectRemote(const std::string& url);
 /// (a catalogue route like `…/download/<id>/base`).
 void download(const std::string& url, const std::string& name = "", uint64_t size = 0,
     std::function<void()> onDone = {});
+
+/// What a request to `url` proves itself with: the session kept for that site,
+/// or the console's own device header where a site knows consoles by it.
+std::vector<std::string> headersFor(const std::string& url);
+
+/// Installs several packages one after the other, as one job with one dialog:
+/// a game, its update and its add-ons. `onDone` runs once all were tried.
+void installSet(const std::string& title, const std::vector<sources::Item>& parts, std::function<void()> onDone = {});
 
 } // namespace relay::ui

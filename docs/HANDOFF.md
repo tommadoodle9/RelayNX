@@ -126,8 +126,9 @@ cancel, changed file). It must stay green.
 
 ## To be continued — the UI list
 
-Status: **1-20 and 12 done**. Work down in this order, shipping a build after
-each.
+Status: **1-19 done, 20 open again** (it was built, never felt right to ship,
+and was taken out). Work down in this order, and look at every screen in the
+preview before it goes on the card.
 
 1. ~~Title page instead of a dialog — cover, version, size, where it lives, DLC
    and update state, actions underneath~~ **done**
@@ -173,11 +174,7 @@ each.
 19. ~~A recent strip of the last few installs on the Install tab~~ **done**
     (`source/core/recent.cpp`, `cache/recent.tsv`, written where an install
     finishes)
-20. ~~Snapping, accelerated scrolling in the grid~~ **done** (`SnappingGrid`
-    in cells.cpp: the scroll settles on a row after 130 ms still, and a held
-    direction jumps a row every 150 -> 100 -> 70 ms from half a second in).
-    The acceleration needs a feel test on the console: the numbers are a
-    guess, and Aurore's own repeat still runs under it.
+20. Snapping, accelerated scrolling in the grid
 21. State glyphs in rows: update available, DLC count, ticket present
 22. Boot splash with the mark and what it is loading
 23. Blurred cover backdrop on the title page
@@ -190,6 +187,41 @@ each.
 30. Inline log drawer on a failed install (tail of install.txt)
 31. Squircle tiles and a soft shadow, matching the console's shape
 32. Micro-interactions that report state (tick as a digest verifies, ring pulses on completion)
+
+## The interface, since the rebuild
+
+- `source/ui/rows.*` is the furniture: `PageHeader` (name, one line of status,
+  actions on the right), `RowList` (section titles and cards of rows), `Pill`,
+  `CoverArt`, `CoverTile`, `CoverGrid`. A new screen is made of these.
+- **Do not use Aurore's `RecyclerFrame`** for our lists: in our pages it drew
+  the first rows as a blank gap and would not scroll back up to them.
+- `dressShell()` in `main_activity.cpp` gives Cadran our colours, the mark and
+  the rail's icons through its hooks. The mark is drawn, not loaded.
+- The splash is a cover over the main screen, not a screen under it: B used to
+  be able to go back to it.
+- The catalogue shows games. `CatalogView::gather()` puts a game's update and
+  add-ons under it by title id; `titles::baseOf()` and `partOf()` are the only
+  place ids are taken apart (an add-on's is its game's plus 0x1000).
+- `aurore::async` is one thread, shared by installs and every read. Covers go
+  on the picture thread, so they load during an install; a catalogue or the
+  library read opened during one waits for it.
+
+### Looking at it on Windows
+
+An MSYS2 with its UCRT64 packages (gcc, cmake, ninja, curl, zstd, libwebp,
+freetype), in the UCRT64 shell:
+
+```
+cmake -S . -B <build> -G Ninja -DCMAKE_BUILD_TYPE=Release \
+      -DAURORE_PLATFORM=DESKTOP -DAURORE_BUILD_TESTS=ON
+ninja -C <build> relaynx-preview
+RELAY_PREVIEW_TOUR=1 <build>/relaynx-preview.exe out
+```
+
+Run it from a folder with `resources/` (Aurore's, with ours over it) and
+`relaynx-data/` beside it; `relaynx-data/cache/titles.tsv` stands in for the
+installed games. The tour walks every screen with the pad, writes a picture of
+each and prints where the focus is.
 
 ## Conventions
 

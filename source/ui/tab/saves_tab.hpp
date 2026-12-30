@@ -22,8 +22,8 @@ class SavesTab : public Page
     void choose(const Row& row);
 
     ListSource source;
-    aurore::RecyclerFrame* list = nullptr;
-    aurore::Label* status       = nullptr;
+    RowList* list      = nullptr;
+    PageHeader* header = nullptr;
     std::vector<saves::Save> onConsole;
     std::vector<saves::Backup> onCard;
     bool busy = false;

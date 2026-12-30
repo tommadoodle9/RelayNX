@@ -3,6 +3,8 @@
 
 #include "ui/tab/console_tab.hpp"
 
+#include <sstream>
+
 #include "core/config.hpp"
 #include "core/files.hpp"
 #include "core/http.hpp"
@@ -33,17 +35,12 @@ constexpr int CRASH_ROW   = 4;
 
 ConsoleTab::ConsoleTab()
 {
-    this->addView(pageHeader("Console", "What this console is, and whether what it holds is whole"));
-
-    this->status = new aurore::Label();
-    this->status->setFontSize(20);
-    this->status->setMarginLeft(24);
-    this->status->setMarginTop(12);
-    this->status->setMarginBottom(8);
-    this->addView(this->status);
+    this->header = new PageHeader("Console", "");
+    this->addView(this->header);
 
     this->list = makeList(&this->source);
     this->addView(this->list);
+    this->setDefaultFocusedIndex(1); // the rows, before the heading
 
     this->source.onSelect = [this](const Row& row)
     { this->choose(row); };
@@ -53,63 +50,86 @@ ConsoleTab::ConsoleTab()
 
 void ConsoleTab::reload()
 {
-    this->status->setText(relay::install::consoleSummary());
-
+    this->header->setDetail("Updates, repairs, and what this console is");
     this->source.clear();
-    const int health = this->source.addSection("Health");
 
-    Row check;
-    check.title  = "Check this console";
-    check.detail = "Tiles with nothing behind them, and titles whose contents have gone missing";
-    check.payload = CHECK_ROW;
-    this->source.add(health, check);
+    const auto add = [this](int section, const char* glyph, const std::string& title, const std::string& detail,
+                         int payload, const std::string& badge = "")
+    {
+        Row row;
+        row.glyph   = glyph;
+        row.title   = title;
+        row.detail  = detail;
+        row.badge   = badge;
+        row.payload = payload;
+        row.opens   = payload >= 0;
+        this->source.add(section, row);
+    };
 
-    Row verify;
-    verify.title  = "Verify installed titles";
-    verify.detail = "Reads every title's contents back and names the ones that are not there";
-    verify.payload = VERIFY_ROW;
-    this->source.add(health, verify);
+    const int health = this->source.addSection("Keep it healthy");
+    add(health, "refresh", "Find updates", "Looks for newer versions of the games you have", UPDATES_ROW);
+    add(health, "shield", "Check for problems", "Finds broken tiles and repairs the ones it can", CHECK_ROW);
+    add(health, "check", "Verify every game", "Makes sure no game is missing any of its files", VERIFY_ROW);
 
-    Row updates;
-    updates.title  = "Find updates";
-    updates.detail = "Asks the catalogue which of the titles on this console have a newer version";
-    updates.payload = UPDATES_ROW;
-    this->source.add(health, updates);
+    // "Firmware 1.2.3", "Free on the card: 12 GB"…, one fact a line
+    const int about = this->source.addSection("This console");
+    std::istringstream facts(relay::install::consoleSummary());
+    for (std::string line; std::getline(facts, line);)
+    {
+        if (line.empty())
+            continue;
+        const size_t colon = line.find(": ");
+        const size_t split = colon == std::string::npos ? line.find(' ') : colon;
+        if (split == std::string::npos)
+            continue;
+        const std::string name = line.substr(0, split);
+        add(about, name == "Firmware" ? "chip" : name == "Network" ? "globe" : name == "Filesystem" ? "file" : "save", name, "",
+            -1, line.substr(split + (colon == std::string::npos ? 1 : 2)));
+    }
 
-    Row updater;
-    updater.title  = "Check for a new Relay NX";
-    updater.detail = "Reads this app's own releases on GitHub and replaces itself";
-    updater.payload = UPDATER_ROW;
-    this->source.add(health, updater);
+    const int app = this->source.addSection("Relay NX");
+    add(app, "download", "Update Relay NX", "Fetches the newest release and swaps it in", UPDATER_ROW, RELAYNX_VERSION);
+    add(app, "alert", "Recent crashes", "What the console wrote down when something stopped", CRASH_ROW);
 
-    Row crashes;
-    crashes.title   = "Last crash reports";
-    crashes.detail  = "What Atmosphère wrote the last few times something stopped";
-    crashes.payload = CRASH_ROW;
-    this->source.add(health, crashes);
-
-
-    if (this->list)
-        this->list->reloadData();
+    this->list->reloadData();
 }
 
 void ConsoleTab::choose(const Row& row)
 {
     if (this->busy)
+    {
+        toast("Still working on the last thing you asked for");
         return;
-
-    if (row.payload == CHECK_ROW)
-        this->check();
-    else if (row.payload == VERIFY_ROW)
-        this->verify();
-    else if (row.payload == UPDATES_ROW)
-        this->findUpdates();
+    }
+    switch (row.payload)
+    {
+        case CHECK_ROW:
+            this->check();
+            return;
+        case VERIFY_ROW:
+            this->verify();
+            return;
+        case UPDATES_ROW:
+            this->findUpdates();
+            return;
+        case UPDATER_ROW:
+            this->checkForUpdate();
+            return;
+        case CRASH_ROW:
+        {
+            const std::string report = relay::install::crashReports();
+            notify("Recent crashes", report.empty() ? "Nothing has crashed lately." : report);
+            return;
+        }
+        default:
+            return;
+    }
 }
 
 void ConsoleTab::check()
 {
     this->busy = true;
-    this->status->setText("Looking at what the console holds…");
+    this->header->setDetail("Looking at what the console holds…");
 
     aurore::async([this]()
         {
@@ -128,7 +148,7 @@ void ConsoleTab::check()
 void ConsoleTab::findUpdates()
 {
     this->busy = true;
-    this->status->setText("Asking the catalogue what is newer…");
+    this->header->setDetail("Asking the catalogue what is newer…");
 
     aurore::async([this]()
         {
@@ -198,41 +218,8 @@ void ConsoleTab::findUpdates()
                        "contents are already on the card.",
                 "Install all", [wanted]()
                 {
-                    auto* working = ui::working("Installing updates");
-                    aurore::async([wanted, working]()
-                        {
-                        int done = 0, failed = 0;
-                        std::string trail;
-
-                        for (const relay::sources::Item& item : wanted)
-                        {
-                            aurore::sync([working, item]()
-                                { working->setText("Installing " + item.title); });
-
-                            relay::install::Installed made = relay::install::installFromUrl(item.url, {},
-                                [working](const std::string& line)
-                                {
-                                    aurore::sync([working, line]()
-                                        { working->setText(line); });
-                                },
-                                true, {});
-
-                            trail += item.title + ": " + (made.ok ? "ok" : made.error) + "\n";
-                            if (made.ok)
-                                done++;
-                            else
-                                failed++;
-                        }
-
-                        relay::files::writeFile(relay::paths::join(relay::paths::logsDir(), "updates.txt"), trail);
-
-                        aurore::sync([working, done, failed, trail]()
-                            {
-                            working->close();
-                            notify(std::to_string(done) + " update(s) installed",
-                                failed ? std::to_string(failed) + " did not go in:\n\n" + trail : trail);
-                            });
-                        });
+                installSet("Updates", wanted, []()
+                    { relay::files::remove(relay::paths::join(relay::paths::cacheDir(), "updates.tsv")); });
                 });
             });
         });
@@ -241,7 +228,7 @@ void ConsoleTab::findUpdates()
 void ConsoleTab::checkForUpdate()
 {
     this->busy = true;
-    this->status->setText("Asking GitHub for the newest Relay NX…");
+    this->header->setDetail("Asking GitHub for the newest Relay NX…");
 
     aurore::async([this]()
         {
@@ -351,7 +338,7 @@ void ConsoleTab::checkForUpdate()
 void ConsoleTab::verify()
 {
     this->busy = true;
-    this->status->setText("Reading every title back…");
+    this->header->setDetail("Reading every title back…");
 
     aurore::async([this]()
         {

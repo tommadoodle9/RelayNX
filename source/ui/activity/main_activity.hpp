@@ -31,28 +31,25 @@ constexpr const char* MAIN_XML = R"xml(
     </aurore:AppletFrame>
 )xml";
 
-/// The app's own mark, as its own resources carry it.
-constexpr const char* MARK_PATH = "romfs:/img/relaynx_icon.jpg";
-/// And the wide cover, drawn by tools/make_banner.py
-constexpr const char* WIDE_PATH = "romfs:/img/banner.png";
-
 class MainActivity : public aurore::Activity
 {
   public:
+    /// `splash`: whether the window opens on the app's mark
+    explicit MainActivity(bool splash = false);
+
     CONTENT_FROM_XML_STR(MAIN_XML);
 
     /// Each tab is built once and kept: switching back is instant, and a tab
     /// is never deleted while its reading of the console is still running.
     void onContentAvailable() override;
+
+  private:
+    bool splash;
 };
 
-/// The mark, centred, while the app brings itself up: the first screen is
-/// Relay NX's own rather than a black one.
-class SplashActivity : public aurore::Activity
-{
-  public:
-    SplashActivity();
-};
+/// The app's own colours, mark and rail icons, handed to Cadran. After the
+/// window is made and before the first screen is.
+void dressShell();
 
 /// The tab screens, for the XML above.
 void registerViews();

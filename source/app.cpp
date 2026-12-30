@@ -23,10 +23,6 @@
 
 #include "core/files.hpp"
 
-#include <aurore/cadran/ui/live_prefs.hpp>
-#include <aurore/cadran/ui/prefs.hpp>
-#include <aurore/cadran/ui/cadran_frame.hpp>
-
 #ifdef __SWITCH__
 #include <switch.h>
 #endif
@@ -38,37 +34,6 @@ namespace
 {
 
 bool appletMode = true;
-
-/// The app's one accent: the teal of its own mark (its icon's #30D6B0), for
-/// what is selected, focused, filling and counted. On the light theme the same
-/// hue is carried as dark as it has to be to read on white.
-void applyAccent()
-{
-    const NVGcolor dark  = nvgRGB(0x30, 0xD6, 0xB0);
-    const NVGcolor light = nvgRGB(0x0D, 0x6B, 0x5A);
-
-    const std::pair<aurore::Theme*, NVGcolor> themes[] = {
-        { &aurore::Theme::getDarkTheme(), dark },
-        { &aurore::Theme::getLightTheme(), light },
-    };
-
-    for (const auto& [theme, accent] : themes)
-    {
-        theme->addColor("aurore/accent", accent);
-        theme->addColor("aurore/highlight/color1", accent);
-        theme->addColor("aurore/highlight/color2", accent);
-        theme->addColor("aurore/sidebar/active_item", accent);
-        theme->addColor("aurore/button/primary_enabled_background", accent);
-        theme->addColor("aurore/button/highlight_enabled_text", accent);
-        theme->addColor("cadran/teal", accent);
-        // What a title's state is worth, said in the same three inks
-        // everywhere: on the card and fine, something newer, something wrong
-        const bool night = theme == &aurore::Theme::getDarkTheme();
-        theme->addColor("relay/ok", nvgRGB(0x3E, 0xD1, 0x8B));
-        theme->addColor("relay/warn", night ? nvgRGB(0xE8, 0xB3, 0x4C) : nvgRGB(0x8A, 0x52, 0x00));
-        theme->addColor("relay/bad", night ? nvgRGB(0xF0, 0x74, 0x6B) : nvgRGB(0xB7, 0x1C, 0x1C));
-    }
-}
 
 void startServices()
 {
@@ -335,7 +300,6 @@ int run()
     // unpack that outlives the screen is a transfer that dies with it
     keepAwake(true);
 
-    ui::registerCells();
     ui::registerViews();
 
     if (!aurore::Application::init())
@@ -348,40 +312,19 @@ int run()
     aurore::Application::createWindow("Relay NX");
     aurore::Application::setGlobalQuit(false);
 
-    // After Cadran has put its palette on the themes: the app's own teal over
-    // the parts of it that are the app's, not the shell's
-    applyAccent();
+    ui::dressShell();
 
     if (!titleMode())
         aurore::Logger::info("Relay NX runs in applet mode: saves and large installs want title mode");
 
-    // Covers brought over from another console, taken in before the first screen
-    // The rail stays open: this app is a rail and a page, not a console menu
-    // that hides its sections, and a rail that folds to its icons when the
-    // focus moves into the page reads as a blank strip
-    {
-        ::ui::Prefs& prefs = ::ui::prefs();
-        prefs.rail         = "open";
-        cadran::apply_rail();
-    }
+    aurore::Application::pushActivity(new ui::MainActivity(true));
 
-    // The mark first, then the rail: covers brought over from another console
-    // are taken in and the speed report written while the first screen says
-    // what it is, rather than before the window has drawn anything
-    const auto shownAt = std::chrono::steady_clock::now();
-    aurore::Application::pushActivity(new ui::SplashActivity());
-    aurore::async([shownAt]()
+    // Covers brought over from another console are taken in and the speed
+    // report written once the first screen is up, not before it
+    aurore::async([]()
         {
         relay::covers::importFolder();
-        writeSpeedReport();
-
-        // A mark that comes and goes inside a frame reads as a flicker
-        const auto held = std::chrono::duration_cast<std::chrono::milliseconds>(
-            std::chrono::steady_clock::now() - shownAt);
-        if (held < std::chrono::milliseconds(700))
-            std::this_thread::sleep_for(std::chrono::milliseconds(700) - held);
-
-        aurore::sync([]() { aurore::Application::pushActivity(new ui::MainActivity()); }); });
+        writeSpeedReport(); });
 
     while (aurore::Application::mainLoop())
         ;

@@ -20,17 +20,12 @@ constexpr int CARD_BACKUP  = 1;
 
 SavesTab::SavesTab()
 {
-    this->addView(pageHeader("Saves", "What the console holds, and what the card has kept"));
-
-    this->status = new aurore::Label();
-    this->status->setFontSize(20);
-    this->status->setMarginLeft(24);
-    this->status->setMarginTop(12);
-    this->status->setMarginBottom(8);
-    this->addView(this->status);
+    this->header = new PageHeader("Saves", "Reading save data…");
+    this->addView(this->header);
 
     this->list = makeList(&this->source);
     this->addView(this->list);
+    this->setDefaultFocusedIndex(1); // the rows, before the heading
 
     this->source.onSelect = [this](const Row& row)
     { this->choose(row); };
@@ -43,7 +38,7 @@ void SavesTab::reload()
     if (this->busy)
         return;
     this->busy = true;
-    this->status->setText("Reading save data…");
+    this->header->setDetail("Reading save data…");
 
     auto alive = this->token();
     aurore::async([this, alive]()
@@ -72,49 +67,47 @@ void SavesTab::reload()
 
             this->source.clear();
 
-            int backups = this->source.addSection("Backups on the card");
-            if (this->onCard.empty())
-            {
-                Row empty;
-                empty.title  = "No backups yet";
-                empty.detail = "Pick a save below to copy it here";
-                empty.payload = -1;
-                this->source.add(backups, empty);
-            }
-            for (size_t i = 0; i < this->onCard.size(); i++)
-            {
-                const saves::Backup& backup = this->onCard[i];
-                Row row;
-                row.title   = titles::nameOf(std::strtoull(backup.titleId.c_str(), nullptr, 16));
-                row.detail  = backup.when.empty() ? backup.titleId : backup.when;
-                row.badge   = files::human(backup.size);
-                row.payload = CARD_BACKUP * 100000 + static_cast<int>(i);
-                row.opens   = true;
-                this->source.add(backups, row);
-            }
-
-            int consoleSection = this->source.addSection("This console");
+            const int mine = this->source.addSection("On this console");
             if (this->onConsole.empty())
             {
-                Row empty;
-                empty.title   = "No save data found";
-                empty.detail  = "Run a game at least once";
-                empty.payload = -1;
-                this->source.add(consoleSection, empty);
+                Row note;
+                note.note   = true;
+                note.glyph  = "save";
+                note.title  = "No saves yet";
+                note.detail = "Play something once, and its save shows up here to be backed up.";
+                this->source.add(mine, note);
             }
             for (size_t i = 0; i < this->onConsole.size(); i++)
             {
                 const saves::Save& save = this->onConsole[i];
                 Row row;
                 row.title   = save.name;
+                row.detail  = "Press to back it up";
                 row.badge   = files::human(save.size);
+                row.thumb   = titles::hexOf(save.titleId);
                 row.payload = CONSOLE_SAVE * 100000 + static_cast<int>(i);
                 row.opens   = true;
-                this->source.add(consoleSection, row);
+                this->source.add(mine, row);
             }
 
-            this->status->setText("Relay NX   ·   " + std::to_string(this->onConsole.size()) + " saves   ·   " +
-                                  std::to_string(this->onCard.size()) + " backups");
+            const int backups = this->source.addSection("Backups on the card");
+            for (size_t i = 0; i < this->onCard.size(); i++)
+            {
+                const saves::Backup& backup = this->onCard[i];
+                Row row;
+                row.title   = titles::nameOf(std::strtoull(backup.titleId.c_str(), nullptr, 16));
+                row.detail  = backup.when.empty() ? "Press to put it back" : "From " + backup.when;
+                row.badge   = files::human(backup.size);
+                row.thumb   = backup.titleId;
+                row.payload = CARD_BACKUP * 100000 + static_cast<int>(i);
+                row.opens   = true;
+                this->source.add(backups, row);
+            }
+
+            this->header->setDetail(std::to_string(this->onConsole.size()) +
+                                    (this->onConsole.size() == 1 ? " save on the console  ·  " : " saves on the console  ·  ") +
+                                    std::to_string(this->onCard.size()) +
+                                    (this->onCard.size() == 1 ? " backup on the card" : " backups on the card"));
             this->list->reloadData(); });
     });
 }
@@ -141,7 +134,9 @@ void SavesTab::choose(const Row& row)
                     aurore::sync([this, dialog, ok, error]()
                         {
                         dialog->close();
-                        if (!ok)
+                        if (ok)
+                            toast("Backed up to the card");
+                        else
                             notify("Backup failed", error);
                         this->reload(); });
                 });
@@ -165,7 +160,9 @@ void SavesTab::choose(const Row& row)
                     aurore::sync([this, dialog, ok, error]()
                         {
                         dialog->close();
-                        if (!ok)
+                        if (ok)
+                            toast("The save is back in place");
+                        else
                             notify("Restore failed", error);
                         this->reload(); });
                 });

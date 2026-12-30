@@ -5,8 +5,7 @@
     python3 tools/make_banner.py
 
 The banner is the app's mark and name on the dark ground the icon sits on,
-with the accent running under the name. It is the README's crest, and the
-picture the window opens on. Needs Pillow; the font is the one the machine
+with the accent running under the name. It is the README's crest. Needs Pillow; the font is the one the machine
 has, so the result is a picture to commit, not a build step.
 """
 
@@ -75,7 +74,10 @@ def main() -> int:
 
     side = 288
     mark = Image.open(ICON).convert("RGB").resize((side, side), Image.LANCZOS)
-    banner.paste(mark, (152, (HEIGHT - side) // 2))
+    # The icon is a JPEG: its rounded corners are black, not clear
+    shape = Image.new("L", (side * 4, side * 4), 0)
+    ImageDraw.Draw(shape).rounded_rectangle((24, 24, side * 4 - 24, side * 4 - 24), radius=side, fill=255)
+    banner.paste(mark, (152, (HEIGHT - side) // 2), shape.resize((side, side), Image.LANCZOS))
 
     draw = ImageDraw.Draw(banner)
     left = 152 + side + 84

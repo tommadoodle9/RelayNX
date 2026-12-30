@@ -20,6 +20,7 @@
 #include "core/job.hpp"
 #include "core/package.hpp"
 #include "core/sources.hpp"
+#include "core/titles.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -33,449 +34,7 @@
 namespace relay::ui
 {
 
-namespace
-{
-
-// An application's line: the icon the console drew for it, its name, and its
-// version and title id under it.
-constexpr const char* TITLE_CELL_XML = R"xml(
-    <aurore:Box
-        width="auto"
-        height="96"
-        focusable="true"
-        axis="row"
-        alignItems="center"
-        gap="18"
-        paddingLeft="24"
-        paddingRight="24"
-        paddingTop="10"
-        paddingBottom="10">
-
-        <aurore:Image id="relay/cell/icon" width="68" height="68" shrink="0" />
-
-        <aurore:Box axis="column" grow="1" height="auto" gap="3" justifyContent="center">
-            <aurore:Label id="relay/cell/title" width="auto" height="auto" fontSize="25" />
-            <aurore:Label id="relay/cell/detail" width="auto" height="auto" fontSize="18"
-                          textColor="@theme/aurore/list/listItem_value_color" />
-        </aurore:Box>
-
-        <aurore:Label id="relay/cell/badge" width="auto" height="auto" shrink="0" fontSize="18"
-                      horizontalAlign="right" textColor="@theme/aurore/list/listItem_value_color" />
-    </aurore:Box>
-)xml";
-
-} // namespace
-
-void ListSource::clear()
-{
-    this->sections.clear();
-}
-
-int ListSource::addSection(const std::string& title)
-{
-    this->sections.push_back({ title, {} });
-    return static_cast<int>(this->sections.size()) - 1;
-}
-
-void ListSource::add(int section, Row row)
-{
-    if (section < 0)
-        section = 0;
-    while (static_cast<size_t>(section) >= this->sections.size())
-        this->sections.push_back({ "", {} });
-    this->sections[static_cast<size_t>(section)].rows.push_back(std::move(row));
-}
-
-int ListSource::numberOfSections(aurore::RecyclerFrame*)
-{
-    return static_cast<int>(this->sections.size());
-}
-
-int ListSource::numberOfRows(aurore::RecyclerFrame*, int section)
-{
-    if (section < 0 || static_cast<size_t>(section) >= this->sections.size())
-        return 0;
-    return static_cast<int>(this->sections[static_cast<size_t>(section)].rows.size());
-}
-
-std::string ListSource::titleForHeader(aurore::RecyclerFrame*, int section)
-{
-    if (section < 0 || static_cast<size_t>(section) >= this->sections.size())
-        return "";
-    return this->sections[static_cast<size_t>(section)].title;
-}
-
-namespace
-{
-
-/// A line of a list is one line: text that is too long is cut with an ellipsis
-/// rather than running into its neighbour or under the header above it
-std::string oneLine(const std::string& text, size_t room)
-{
-    if (text.size() <= room)
-        return text;
-    size_t cut = room > 1 ? room - 1 : room;
-    return text.substr(0, cut) + "…";
-}
-
-} // namespace
-
-aurore::RecyclerCell* ListSource::cellForRow(aurore::RecyclerFrame* recycler, aurore::IndexPath index)
-{
-    if (index.section >= this->sections.size())
-        return nullptr;
-    const std::vector<Row>& rows = this->sections[index.section].rows;
-    if (index.row < 0 || static_cast<size_t>(index.row) >= rows.size())
-        return nullptr;
-
-    const Row& row = rows[static_cast<size_t>(index.row)];
-
-    if (!row.thumb.empty())
-    {
-        auto* covered = static_cast<TitleCell*>(recycler->dequeueReusableCell("relay/title"));
-        covered->setTitleRowWithCover(oneLine(row.title, 40), oneLine(row.detail, 60), row.badge, row.thumb);
-        covered->setTone(row.tone);
-        return covered;
-    }
-
-    if (!row.icon.empty())
-    {
-        auto* icon = static_cast<TitleCell*>(recycler->dequeueReusableCell("relay/title"));
-        std::string detail = oneLine(row.detail, 60);
-        icon->setTitleRow(oneLine(row.title, 40), oneLine(row.detail, 60), row.badge, row.icon);
-        icon->setTone(row.tone);
-        return icon;
-    }
-
-    auto* cell = static_cast<aurore::DetailCell*>(recycler->dequeueReusableCell("relay/row"));
-
-    std::string detail = oneLine(row.detail, 60);
-    if (!row.badge.empty())
-        detail = detail.empty() ? row.badge : detail + "   " + row.badge;
-
-    cell->setText(oneLine(row.title, 40));
-    cell->setDetailText(detail);
-    cell->setOpens(row.opens);
-    return cell;
-}
-
-void ListSource::didSelectRowAt(aurore::RecyclerFrame*, aurore::IndexPath index)
-{
-    if (!this->onSelect || index.section >= this->sections.size())
-        return;
-    const std::vector<Row>& rows = this->sections[index.section].rows;
-    if (index.row < 0 || static_cast<size_t>(index.row) >= rows.size())
-        return;
-    this->onSelect(rows[static_cast<size_t>(index.row)]);
-}
-
-TitleCell::TitleCell()
-{
-    this->inflateFromXMLString(TITLE_CELL_XML);
-    this->title  = static_cast<aurore::Label*>(this->getView("relay/cell/title"));
-    this->detail = static_cast<aurore::Label*>(this->getView("relay/cell/detail"));
-    this->badge  = static_cast<aurore::Label*>(this->getView("relay/cell/badge"));
-    this->icon   = static_cast<aurore::Image*>(this->getView("relay/cell/icon"));
-    if (this->icon)
-        this->icon->setCornerRadius(8);
-}
-
-void TitleCell::setTitleRow(const std::string& title, const std::string& detail, const std::string& badge,
-    const std::string& iconPath)
-{
-    if (this->title)
-        this->title->setText(title);
-    if (this->detail)
-        this->detail->setText(detail);
-    if (this->badge)
-        this->badge->setText(badge);
-
-    if (!this->icon)
-        return;
-
-    if (iconPath.empty())
-    {
-        this->icon->setVisibility(aurore::Visibility::GONE);
-        this->iconShown.clear();
-        return;
-    }
-
-    this->icon->setVisibility(aurore::Visibility::VISIBLE);
-    if (this->iconShown != iconPath)
-    {
-        this->iconShown = iconPath;
-        this->icon->setImageFromFileAsync(iconPath);
-    }
-}
-
-namespace
-{
-
-/// The covers read for the lines on screen: a list of search results scrolls
-/// back over the same squares, and reading a quarter of a megabyte for each
-/// of them every time is the card's work for nothing
-std::map<std::string, std::shared_ptr<std::vector<unsigned char>>> keptCovers;
-std::deque<std::string> keptOrder;
-
-std::shared_ptr<std::vector<unsigned char>> coverOf(const std::string& titleId)
-{
-    const auto found = keptCovers.find(titleId);
-    if (found != keptCovers.end())
-        return found->second;
-
-    auto pixels = std::make_shared<std::vector<unsigned char>>();
-    if (!relay::covers::read(titleId, *pixels))
-        return nullptr;
-
-    keptCovers[titleId] = pixels;
-    keptOrder.push_back(titleId);
-    while (keptOrder.size() > 40)
-    {
-        keptCovers.erase(keptOrder.front());
-        keptOrder.pop_front();
-    }
-    return pixels;
-}
-
-} // namespace
-
-TitleCell::~TitleCell()
-{
-    *this->alive = false;
-}
-
-void TitleCell::setTitleRowWithCover(const std::string& title, const std::string& detail, const std::string& badge,
-    const std::string& titleId)
-{
-    if (this->title)
-        this->title->setText(title);
-    if (this->detail)
-        this->detail->setText(detail);
-    if (this->badge)
-        this->badge->setText(badge);
-
-    if (!this->icon)
-        return;
-
-    this->icon->setVisibility(aurore::Visibility::VISIBLE);
-    if (this->coverShown == titleId)
-        return; // already on it
-
-    this->coverShown = titleId;
-
-    const auto pixels = coverOf(titleId);
-    if (pixels && pixels->size() >= static_cast<size_t>(relay::covers::SIZE) * relay::covers::SIZE * 4)
-    {
-        this->icon->setImageFromRGBA(pixels->data(), relay::covers::SIZE, relay::covers::SIZE);
-        return;
-    }
-
-    // Not on the card yet: fetched and decoded off the frame, and shown only
-    // if this cell is still the one showing that title when it arrives
-    this->icon->clear();
-    const std::string art = relay::covers::artFor(titleId);
-    if (art.empty())
-        return;
-
-    auto alive = this->alive;
-    aurore::async([this, alive, titleId, art]()
-        {
-        std::vector<unsigned char> fetched;
-        if (!relay::covers::load(titleId, art, fetched))
-            return;
-        aurore::sync([this, alive, titleId, fetched = std::move(fetched)]()
-            {
-            if (!*alive || this->coverShown != titleId || !this->icon)
-                return;
-            keptCovers[titleId] = std::make_shared<std::vector<unsigned char>>(fetched);
-            this->icon->setImageFromRGBA(fetched.data(), relay::covers::SIZE, relay::covers::SIZE);
-            });
-        });
-}
-
-void TitleCell::setTone(Tone tone)
-{
-    if (!this->badge)
-        return;
-
-    switch (tone)
-    {
-        case Tone::Ok:
-            this->badge->setThemeColor("textColor", "relay/ok");
-            break;
-        case Tone::Warn:
-            this->badge->setThemeColor("textColor", "relay/warn");
-            break;
-        case Tone::Bad:
-            this->badge->setThemeColor("textColor", "relay/bad");
-            break;
-        case Tone::None:
-            this->badge->setThemeColor("textColor", "aurore/text_secondary");
-            break;
-    }
-}
-
-std::string TitleCell::getDefaultAccessibilityLabel()
-{
-    return this->title ? this->title->getFullText() : "";
-}
-
-bool TitleCell::setBoundText(const std::string& text)
-{
-    if (this->title)
-        this->title->setText(text);
-    return true;
-}
-
-aurore::RecyclerCell* TitleCell::create()
-{
-    return new TitleCell();
-}
-
-void registerCells()
-{
-    // The cells a RecyclerFrame hands out
-    aurore::Application::registerXMLView("RelayTitleCell", TitleCell::create);
-}
-
-Page::Page()
-    : aurore::Box(aurore::Axis::COLUMN)
-{
-    this->setGrow(1);
-}
-
-Page::~Page()
-{
-    *this->alive = false;
-}
-
-namespace
-{
-
-/// The rail the tab frame draws over the page, found by type: its id is the
-/// frame's own business and may sit on any level of the tree.
-aurore::View* findRail(aurore::View* view, int depth = 0)
-{
-    if (!view || depth > 6)
-        return nullptr;
-    if (dynamic_cast<aurore::Sidebar*>(view))
-        return view;
-    auto* box = dynamic_cast<aurore::Box*>(view);
-    if (!box)
-        return nullptr;
-    for (aurore::View* child : box->getChildren())
-        if (aurore::View* found = findRail(child, depth + 1))
-            return found;
-    return nullptr;
-}
-
-} // namespace
-
-void Page::willAppear(bool resetState)
-{
-    aurore::Box::willAppear(resetState);
-
-    // The rail is drawn over the page rather than beside it, so the page starts
-    // after it. Measured when the rail already has a frame, and taken from its
-    // width until it does.
-    aurore::View* rail = nullptr;
-    for (aurore::View* view = this->getParent(); view && !rail; view = view->getParent())
-        rail = findRail(view);
-    if (!rail)
-        return;
-
-    float inset = rail->getFrame().getMaxX() - this->getFrame().getMinX();
-    if (inset <= 1.0f)
-        inset = aurore::dp(410);
-    this->setPaddingLeft(inset + aurore::dp(16));
-}
-
-void Page::onLayout()
-{
-    aurore::Box::onLayout();
-
-    // The tab frame draws its rail over the page rather than beside it, so the
-    // page steps around the rail itself. The width is measured, and taken once
-    // the first layout has placed the rail — setting padding during layout does
-    // not move anything until the next pass, so this asks for that pass.
-    aurore::View* rail = nullptr;
-    for (aurore::View* view = this->getParent(); view && !rail; view = view->getParent())
-        rail = findRail(view);
-    if (!rail)
-        return;
-
-    const float left  = this->getFrame().getMinX();
-    const float right = rail->getFrame().getMaxX();
-    if (right <= left)
-        return;
-
-    const float inset = right - left + aurore::dp(16);
-    if (std::abs(inset - this->getPaddingLeft()) > 0.5f)
-    {
-        this->setPaddingLeft(inset);
-        this->invalidate();
-    }
-}
-
-aurore::RecyclerFrame* makeList(ListSource* source)
-{
-    auto* list = new aurore::RecyclerFrame();
-    list->registerCell("relay/row", []() -> aurore::RecyclerCell* { return new aurore::DetailCell(); });
-    list->registerCell("relay/title", []() -> aurore::RecyclerCell* { return TitleCell::create(); });
-    // The source outlives the list: it is the tab's own member
-    list->setDataSource(source, false);
-    list->setGrow(1);
-    // The rows stop short of the screen's edge, as the console's own lists do
-    list->setPaddingRight(aurore::dp(20));
-    return list;
-}
-
-aurore::View* pageHeader(const std::string& title, const std::string& detail)
-{
-    // The console gives every screen a name and a line under it; a page that
-    // starts with small grey text looks like a list that lost its heading
-    auto* box = new aurore::Box(aurore::Axis::COLUMN);
-    box->setGrow(0);
-    box->setMarginLeft(24);
-    box->setMarginRight(24);
-    box->setMarginTop(18);
-    box->setMarginBottom(10);
-
-    auto* heading = new aurore::Label();
-    heading->setFontSize(34);
-    heading->setText(title);
-    box->addView(heading);
-
-    if (!detail.empty())
-    {
-        auto* under = new aurore::Label();
-        under->setFontSize(19);
-        under->setMarginTop(2);
-        under->setText(detail);
-        NVGcolor quiet = aurore::Application::getTheme().getColor("aurore/text");
-        quiet.a        = 0.7f;
-        under->setTextColor(quiet);
-        box->addView(under);
-    }
-
-    return box;
-}
-
-aurore::View* emptyState(const std::string& icon, const std::string& title, const std::string& text)
-{
-    cadran::kit::Empty empty = cadran::kit::empty(icon.c_str());
-    empty.title->setText(title);
-    empty.text->setText(text);
-    empty.box->setWidth(aurore::dp(640));
-
-    auto* holder = new aurore::Box(aurore::Axis::COLUMN);
-    holder->setGrow(1);
-    holder->setAlignItems(aurore::AlignItems::CENTER);
-    holder->setJustifyContent(aurore::JustifyContent::CENTER);
-    holder->setPadding(aurore::dp(20));
-    holder->addView(empty.box);
-    return holder;
-}
+namespace kit = cadran::kit;
 
 void toast(const std::string& text)
 {
@@ -518,8 +77,7 @@ void Bar::draw(NVGcontext* vg, float x, float y, float width, float height, auro
     aurore::FrameContext* ctx)
 {
     const float radius = height / 2.0f;
-    NVGcolor track     = ctx->theme.getColor("aurore/highlight/background");
-    track.a            = 0.35f;
+    const NVGcolor track = ctx->theme["cadran/track"];
     nvgBeginPath(vg);
     nvgRoundedRect(vg, x, y, width, height, radius);
     nvgFillColor(vg, track);
@@ -534,93 +92,8 @@ void Bar::draw(NVGcontext* vg, float x, float y, float width, float height, auro
     nvgFill(vg);
 }
 
-void SnappingGrid::setRowStep(float step)
-{
-    this->step = step;
-}
-
-void SnappingGrid::frame(aurore::FrameContext* ctx)
-{
-    aurore::RecyclingGrid::frame(ctx);
-
-    // The settle and the acceleration are parked until the console has had a
-    // look at them: both move the scroll under the focus, and a grid that
-    // cannot be scrolled back to its first row is worse than a slow one
-    return;
-
-    const aurore::Time now = aurore::getCPUTimeUsec();
-    const float offset     = this->getScrollOffset();
-
-    // Settled: a partial row is taken up, so a shelf never sits half a row
-    // down with its first covers cut off
-    if (std::abs(offset - this->lastOffset) > 0.5f)
-    {
-        this->lastOffset = offset;
-        this->stillSince = now;
-    }
-    else if (this->step > 1.0f && now - this->stillSince > 130000)
-    {
-        const float settled = std::round(offset / this->step) * this->step;
-        if (std::abs(settled - offset) > 0.5f)
-        {
-            this->setScrollOffset(settled, true);
-            this->lastOffset = settled;
-        }
-    }
-
-    // Held, a direction crosses the shelf faster than the one step the
-    // launcher repeats at: from half a second in, a row every 150 ms and
-    // sooner as it goes on
-    aurore::Platform* platform  = aurore::Application::getPlatform();
-    aurore::InputManager* input = platform ? platform->getInputManager() : nullptr;
-    if (!input)
-        return;
-
-    aurore::ControllerState state = {};
-    input->updateUnifiedControllerState(&state);
-
-    const bool down = state.buttons[aurore::BUTTON_NAV_DOWN];
-    const bool up   = state.buttons[aurore::BUTTON_NAV_UP];
-    if (!down && !up)
-    {
-        this->heldSince = 0;
-        return;
-    }
-
-    bool inside = false;
-    for (aurore::View* view = aurore::Application::getCurrentFocus(); view; view = view->getParent())
-        if (view == this)
-        {
-            inside = true;
-            break;
-        }
-    if (!inside)
-        return;
-
-    if (this->heldSince == 0)
-    {
-        this->heldSince = now;
-        this->lastJump  = now;
-        return;
-    }
-
-    const aurore::Time held = now - this->heldSince;
-    if (held < 500000)
-        return;
-
-    const aurore::Time gap = held > 2500000 ? 70000 : (held > 1200000 ? 100000 : 150000);
-    if (now - this->lastJump < gap)
-        return;
-    this->lastJump = now;
-
-    aurore::View* focus = aurore::Application::getCurrentFocus();
-    if (!focus)
-        return;
-    if (aurore::View* next = focus->getNextFocus(down ? aurore::FocusDirection::DOWN : aurore::FocusDirection::UP, focus))
-        aurore::Application::giveFocus(next);
-}
-
-LetterTile::LetterTile()
+LetterTile::LetterTile(float radius)
+    : radius(radius)
 {
     this->setGrow(1);
 }
@@ -657,7 +130,7 @@ void LetterTile::draw(NVGcontext* vg, float x, float y, float width, float heigh
         nvgRGB(0x1E, 0x3A, 0x3A), nvgRGB(0x24, 0x2F, 0x45), nvgRGB(0x33, 0x2B, 0x42),
         nvgRGB(0x3A, 0x33, 0x22), nvgRGB(0x3C, 0x27, 0x2A), nvgRGB(0x25, 0x38, 0x2B),
     };
-    const float radius = std::min(width, height) * 0.16f;
+    const float radius = aurore::dp(this->radius);
     const int index    = this->shade < 0 || this->shade > 5 ? 0 : this->shade;
 
     nvgBeginPath(vg);
@@ -700,8 +173,7 @@ void Ring::draw(NVGcontext* vg, float x, float y, float width, float height, aur
     const float cy        = y + height / 2.0f;
     const float start     = -NVG_PI / 2.0f;
 
-    NVGcolor track = ctx->theme.getColor("aurore/highlight/background");
-    track.a        = 0.35f;
+    const NVGcolor track = ctx->theme["cadran/track"];
     nvgBeginPath(vg);
     nvgCircle(vg, cx, cy, radius);
     nvgStrokeWidth(vg, thickness);
@@ -721,7 +193,7 @@ void Ring::draw(NVGcontext* vg, float x, float y, float width, float height, aur
     // The share in the middle of it: the number is what is read first
     const std::string text = std::to_string(static_cast<int>(std::lround(this->fraction * 100.0f))) + "%";
     nvgFontFaceId(vg, aurore::Application::getDefaultFont());
-    nvgFontSize(vg, radius * 0.78f);
+    nvgFontSize(vg, radius * 0.62f);
     nvgTextAlign(vg, NVG_ALIGN_CENTER | NVG_ALIGN_MIDDLE);
     nvgFillColor(vg, ctx->theme.getColor("aurore/text"));
     nvgText(vg, cx, cy, text.c_str(), nullptr);
@@ -802,27 +274,25 @@ void Sparkline::draw(NVGcontext* vg, float x, float y, float width, float height
 ProgressDialog::ProgressDialog(const std::string& title)
     : aurore::Dialog([&title]()
         {
+            // Everything goes in the box the dialog is given: what is added to
+            // the dialog afterwards lands under its buttons
             auto* box = new aurore::Box(aurore::Axis::COLUMN);
-            box->setGrow(0);
-            box->setPadding(aurore::dp(16));
-
-            auto* heading = new aurore::Label();
-            heading->setText(title);
-            heading->setFontSize(24);
+            box->setId("relay/progress");
+            box->setAlignItems(aurore::AlignItems::STRETCH);
+            box->setPadding(aurore::dp(28), aurore::dp(32), aurore::dp(24), aurore::dp(32));
+            aurore::Label* heading = kit::display(title, 24);
+            heading->setSingleLine(true);
             box->addView(heading);
-
             return box;
         }())
 {
-    auto* content = dynamic_cast<aurore::Box*>(this->getChildren().front());
-    if (!content)
-        return;
+    auto* content = static_cast<aurore::Box*>(this->getView("relay/progress"));
 
-    // The ring, and beside it what is happening: the stage, how fast, how
+    // The ring, and beside it what is happening: the stage, how fast and how
     // long it has left, and the bytes
     auto* row = new aurore::Box(aurore::Axis::ROW);
-    row->setGap(aurore::dp(20));
-    row->setMarginTop(aurore::dp(16));
+    row->setGap(aurore::dp(28));
+    row->setMarginTop(aurore::dp(22));
     row->setAlignItems(aurore::AlignItems::CENTER);
 
     this->ring = new Ring();
@@ -831,44 +301,31 @@ ProgressDialog::ProgressDialog(const std::string& title)
     auto* words = new aurore::Box(aurore::Axis::COLUMN);
     words->setGrow(1);
     words->setWidth(0);
-    words->setGap(aurore::dp(5));
-
-    this->stageLabel = new aurore::Label();
-    this->stageLabel->setFontSize(21);
+    words->setGap(aurore::dp(6));
+    this->stageLabel = kit::label("", 20, "cadran/text");
+    this->stageLabel->setSingleLine(true);
     words->addView(this->stageLabel);
-
-    this->speed = new aurore::Label();
-    this->speed->setFontSize(20);
-    {
-        NVGcolor accent = aurore::Application::getTheme().getColor("aurore/accent");
-        this->speed->setTextColor(accent);
-    }
+    this->speed = kit::label("", 18, "aurore/accent");
+    this->speed->setSingleLine(true);
     words->addView(this->speed);
-
-    this->detail = new aurore::Label();
-    this->detail->setFontSize(16);
-    {
-        NVGcolor quiet = aurore::Application::getTheme().getColor("aurore/text");
-        quiet.a        = 0.7f;
-        this->detail->setTextColor(quiet);
-    }
+    this->detail = kit::label("", 16, "cadran/text2");
     words->addView(this->detail);
-
     row->addView(words);
     content->addView(row);
 
-    // The last thirty seconds, under the ring it belongs to
+    // The last thirty seconds: whether it is getting better or worse
     this->spark = new Sparkline();
-    this->spark->setMarginTop(aurore::dp(10));
+    this->spark->setMarginTop(aurore::dp(20));
     content->addView(this->spark);
 
-    this->overall = new aurore::Label();
-    this->overall->setFontSize(16);
-    this->overall->setMarginTop(aurore::dp(14));
+    // The whole of the job, said only when the stage in hand is a part of it
+    this->overall = kit::label("", 15, "cadran/text2");
+    this->overall->setMarginTop(aurore::dp(18));
+    this->overall->setVisibility(aurore::Visibility::GONE);
     content->addView(this->overall);
-
     this->overallBar = new Bar();
-    this->overallBar->setMarginTop(aurore::dp(6));
+    this->overallBar->setMarginTop(aurore::dp(8));
+    this->overallBar->setVisibility(aurore::Visibility::GONE);
     content->addView(this->overallBar);
 
     // Nothing dismisses this by tapping, and pressing a button does not
@@ -895,13 +352,13 @@ ProgressDialog::ProgressDialog(const std::string& title)
         {
             this->askedToStop = true;
             if (this->detail)
-                this->detail->setText("Press Cancel again to stop — what has been downloaded is thrown away");
+                this->detail->setText("Press Cancel again to stop. What is already going in is finished first.");
             return;
         }
 
         this->cancel->store(true);
         if (this->detail)
-            this->detail->setText("Cancelling…");
+            this->detail->setText("Stopping as soon as it can…");
         });
 }
 
@@ -916,6 +373,10 @@ void ProgressDialog::setStage(const std::string& label, float from, float to)
     this->to   = to;
     if (this->stageLabel)
         this->stageLabel->setText(label);
+
+    const aurore::Visibility parts = from > 0.0f || to < 1.0f ? aurore::Visibility::VISIBLE : aurore::Visibility::GONE;
+    this->overall->setVisibility(parts);
+    this->overallBar->setVisibility(parts);
 
     // A new stage is a new measurement: the last one's rate says nothing
     // about how fast this one will go
@@ -940,7 +401,7 @@ void ProgressDialog::setStageFraction(float value)
     if (this->overall)
     {
         char line[32];
-        std::snprintf(line, sizeof(line), "Overall %d%%", static_cast<int>(whole * 100.0f));
+        std::snprintf(line, sizeof(line), "%d%% of everything", static_cast<int>(whole * 100.0f));
         this->overall->setText(line);
     }
 }
@@ -1050,11 +511,13 @@ JobCard::JobCard()
     this->setAxis(aurore::Axis::COLUMN);
     this->setGap(aurore::dp(3));
     this->setPadding(aurore::dp(13), aurore::dp(15), aurore::dp(13), aurore::dp(15));
-    this->setCornerRadius(aurore::dp(14));
-    this->setWidth(aurore::dp(226));
+    this->setCornerRadius(aurore::dp(16));
+    this->setHighlightCornerRadius(aurore::dp(16));
+    this->setHideHighlightBackground(true);
+    this->setWidth(aurore::dp(208));
     this->setFocusable(true);
     this->setVisibility(aurore::Visibility::GONE);
-    this->setThemeColor("backgroundColor", "aurore/highlight/background");
+    this->setThemeColor("backgroundColor", "cadran/surf2");
 
     this->stage = new aurore::Label();
     this->stage->setFontSize(14);
@@ -1084,6 +547,15 @@ JobCard::JobCard()
         if (this->onOpen)
             this->onOpen();
         return true; });
+    this->addGestureRecognizer(new aurore::TapGestureRecognizer(this));
+
+    // Hidden, it is not drawn and hears of no frame: it asks for them itself
+    this->eachFrame = aurore::Application::getPostFrameEvent()->subscribe([this]() { this->refresh(); });
+}
+
+JobCard::~JobCard()
+{
+    aurore::Application::getPostFrameEvent()->unsubscribe(this->eachFrame);
 }
 
 void JobCard::refresh()
@@ -1144,6 +616,13 @@ void askText(const std::string& header, const std::string& sub, const std::strin
 
 namespace
 {
+
+/// The game a file belongs to, as its cover is kept: by the id in its name
+std::string coverIdOf(const std::string& file)
+{
+    const uint64_t id = titles::idInName(file);
+    return id == 0 ? std::string() : titles::hexOf(titles::baseOf(id));
+}
 
 bool sameSite(const std::string& left, const std::string& right);
 std::vector<std::string> storedAuthorization(const std::string& url);
@@ -1234,7 +713,7 @@ void installDownloaded(const std::string& path, ProgressDialog* dialog, const st
                 relay::files::remove(path);
                 relay::files::remove(package);
                 relay::files::remove(relay::paths::join(relay::paths::tempDir(), "stream.tmp"));
-                relay::recent::remember(relay::recent::nameOfFile(path));
+                relay::recent::remember(relay::recent::nameOfFile(path), coverIdOf(path));
             }
 
             std::string said = installed.ok ? "Installed with " + std::to_string(installed.registered) + " contents"
@@ -1308,10 +787,7 @@ void download(const std::string& url, const std::string& suggested, uint64_t siz
     // One credential at a time: a signed-in account first, the console's own
     // device id otherwise. Sending both is two Authorization headers, which
     // servers answer with a 400 rather than a decision
-    std::vector<std::string> base = storedAuthorization(url);
-    if (base.empty())
-        if (const std::string device = console::deviceHeaderFor(relay::http::host(url)); !device.empty())
-            base.push_back(device);
+    const std::vector<std::string> base = headersFor(url);
     auto again = std::make_shared<std::function<void(std::vector<std::string>)>>();
 
     *again = [url, target, name, size, onDone, cancel, again, base, partial, note, resume,
@@ -1403,7 +879,7 @@ void download(const std::string& url, const std::string& suggested, uint64_t siz
                 {
                     relay::app::keepAwake(false);
                     relay::job::finished();
-                    relay::recent::remember(relay::recent::nameOfFile(name));
+                    relay::recent::remember(relay::recent::nameOfFile(name), coverIdOf(name));
                     aurore::sync([dialog, alive, name, onDone, streamed]()
                         {
                         if (*alive)
@@ -1762,23 +1238,23 @@ void inspectRemote(const std::string& url)
                 return;
             }
 
-            auto* source = new ListSource();
-            std::string header = remote.kind + " · " + std::to_string(remote.entries.size()) + " files";
-            if (remote.contents > 0)
-                header += " · " + std::to_string(remote.contents) + " contents";
-            if (remote.ticket)
-                header += " · ticket";
+            auto source = std::make_unique<ListSource>();
+            std::string header = std::to_string(remote.entries.size()) + " files";
             if (remote.bytes > 0)
-                header += " · " + files::human(remote.bytes);
+                header += "  ·  " + files::human(remote.bytes);
 
             int section = source->addSection(header);
             for (const package::RemoteEntry& entry : remote.entries)
             {
+                const std::string kind = relay::paths::extension(entry.name);
                 Row row;
                 row.title  = entry.name;
                 row.badge  = files::human(entry.size);
-                row.detail = entry.magic.empty() ? "at byte " + std::to_string(entry.offset)
-                                                 : entry.magic + " · at byte " + std::to_string(entry.offset);
+                row.detail = kind == "nca" || kind == "ncz" ? "Game data"
+                             : kind == "tik"                ? "The right to play it"
+                             : kind == "cert"               ? "Who signed that right"
+                                                            : "About the package";
+                row.glyph  = kind == "tik" ? "key" : kind == "cert" ? "shield" : kind == "xml" ? "info" : "file";
                 source->add(section, row);
             }
 
@@ -1786,7 +1262,10 @@ void inspectRemote(const std::string& url)
                 remote.contents);
             auto* page = new aurore::Box(aurore::Axis::COLUMN);
             page->setGrow(1);
-            page->addView(makeList(source));
+            auto* list = new RowList(source.get());
+            list->own(std::move(source));
+            list->reloadData();
+            page->addView(list);
             pushScreen(page, relay::paths::filename(url));
         });
     });
@@ -1797,6 +1276,75 @@ void pushScreen(aurore::View* content, const std::string& title)
     auto* frame = new aurore::AppletFrame(content);
     frame->setTitle(title);
     aurore::Application::pushActivity(new aurore::Activity(frame), aurore::TransitionAnimation::FADE);
+}
+
+std::vector<std::string> headersFor(const std::string& url)
+{
+    std::vector<std::string> headers = storedAuthorization(url);
+    if (headers.empty())
+        if (const std::string device = console::deviceHeaderFor(relay::http::host(url)); !device.empty())
+            headers.push_back(device);
+    return headers;
+}
+
+void installSet(const std::string& title, const std::vector<sources::Item>& parts, std::function<void()> onDone)
+{
+    if (parts.empty())
+        return;
+
+    auto* dialog = new ProgressDialog(title);
+    dialog->open();
+
+    const std::shared_ptr<bool> alive              = dialog->alive;
+    const std::shared_ptr<std::atomic<bool>> cancel = dialog->cancel;
+    relay::job::started(title);
+
+    aurore::async([parts, dialog, alive, cancel, onDone]()
+        {
+        relay::app::keepAwake(true);
+        int done = 0;
+        std::string failures;
+        std::string trail;
+
+        for (size_t i = 0; i < parts.size() && !cancel->load(); i++)
+        {
+            const sources::Item& part = parts[i];
+            const float each          = 1.0f / static_cast<float>(parts.size());
+            sayStage(dialog, alive, part.title + "  ·  " + std::to_string(i + 1) + " of " + std::to_string(parts.size()),
+                each * static_cast<float>(i), each * static_cast<float>(i + 1));
+
+            const install::Installed made = install::installFromUrl(part.url, headersFor(part.url),
+                [dialog, alive](const std::string& line) { say(dialog, alive, line); }, true,
+                [dialog, alive](float value) { sayProgress(dialog, alive, value); });
+
+            trail += part.title + ": " + (made.ok ? "ok" : made.error) + "\n" + made.steps + "\n";
+            if (made.ok)
+            {
+                done++;
+                recent::remember(recent::nameOfFile(part.filename), coverIdOf(part.filename));
+            }
+            else
+                failures += part.title + ": " + made.error + "\n";
+        }
+        files::writeFile(paths::join(paths::logsDir(), "set.txt"), trail);
+        relay::app::keepAwake(false);
+        relay::job::finished();
+
+        aurore::sync([dialog, alive, cancel, done, failures, total = parts.size(), onDone]()
+            {
+            if (*alive)
+            {
+                *alive = false;
+                dialog->close();
+            }
+            if (!failures.empty())
+                notify("Some of it did not go in", failures + "\n" + std::to_string(done) + " of " +
+                                                       std::to_string(total) + " installed.");
+            else
+                toast(cancel->load() ? "Stopped after " + std::to_string(done) + " of " + std::to_string(total)
+                                     : "Everything is installed");
+            if (onDone)
+                onDone(); }); });
 }
 
 } // namespace relay::ui

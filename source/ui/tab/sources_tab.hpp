@@ -24,9 +24,8 @@ class SourcesTab : public Page
     void addSource();
 
     ListSource source;
-    aurore::RecyclerFrame* list = nullptr;
-    aurore::Label* status       = nullptr;
-    aurore::View* empty          = nullptr;
+    RowList* list      = nullptr;
+    PageHeader* header = nullptr;
 };
 
 /// A source's listing, on a screen of its own: a configured source, or one

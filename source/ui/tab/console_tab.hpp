@@ -26,9 +26,9 @@ class ConsoleTab : public Page
     void checkForUpdate();
 
     ListSource source;
-    aurore::RecyclerFrame* list = nullptr;
-    aurore::Label* status       = nullptr;
-    bool busy                   = false;
+    RowList* list      = nullptr;
+    PageHeader* header = nullptr;
+    bool busy          = false;
 };
 
 } // namespace relay::ui

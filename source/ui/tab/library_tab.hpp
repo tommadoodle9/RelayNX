@@ -19,6 +19,9 @@ class LibraryTab : public Page
 
   private:
     void reload();
+    /// What was read, as covers and as rows
+    void fill();
+    void remove(const titles::Title& title);
     void choose(int index);
     void addRow(int section, size_t index);
     void clean();
@@ -30,11 +33,11 @@ class LibraryTab : public Page
     void toggleDensity();
 
     ListSource source;
-    aurore::RecyclerFrame* list   = nullptr;
-    SnappingGrid* grid            = nullptr;
-    aurore::Button* toggle        = nullptr;
-    aurore::Button* density       = nullptr;
-    aurore::Label* status         = nullptr;
+    RowList* list      = nullptr;
+    CoverGrid* grid    = nullptr;
+    PageHeader* header = nullptr;
+    Pill* toggle       = nullptr;
+    Pill* density      = nullptr;
     std::vector<titles::Title> items;
     /// What each of them is, in a word and a colour, for the covers and rows
     std::vector<Verdict> verdicts;

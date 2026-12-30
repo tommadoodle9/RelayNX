@@ -7,7 +7,7 @@
 #include "core/files.hpp"
 #include "core/install.hpp"
 
-#include <aurore/cadran/ui/cadran_kit.hpp>
+#include <aurore/cadran/ui/ui.hpp>
 
 #include <set>
 
@@ -84,9 +84,9 @@ bool onEmuMmc()
 
 std::string versionLine(const titles::Title& title)
 {
-    std::string line = "v" + title.version;
-    if (title.size > 0)
-        line += "   " + files::human(title.size);
+    std::string line = title.size > 0 ? files::human(title.size) : "";
+    if (!title.version.empty())
+        line = title.version + (line.empty() ? "" : "  ·  ") + line;
     return line;
 }
 
@@ -117,100 +117,11 @@ std::set<std::string> waitingUpdates()
 Verdict verdictOf(const titles::Title& title, const std::set<std::string>& waiting)
 {
     if (!title.here)
-        return { Tone::Bad, "not on this NAND" };
+        return { Tone::Bad, "Not installed here" };
     if (waiting.contains(title.hex()))
-        return { Tone::Warn, versionLine(title) + "   ·   update" };
+        return { Tone::Warn, "Update waiting" };
     return { Tone::Ok, versionLine(title) };
 }
-
-/// A game on the home menu: its own icon, its name, and what version of it
-/// is on the card and how much room it takes.
-class TitleTile : public aurore::RecyclingGridItem
-{
-  public:
-    TitleTile()
-    {
-        this->setAxis(aurore::Axis::COLUMN);
-        this->setAlignItems(aurore::AlignItems::STRETCH);
-
-        this->picture = new aurore::Image();
-        this->picture->setScalingType(aurore::ImageScalingType::FILL);
-        this->picture->setCornerRadius(aurore::dp(14));
-        this->picture->setGrow(1);
-        this->addView(this->picture);
-
-        this->letter = new LetterTile();
-        this->letter->setVisibility(aurore::Visibility::GONE);
-        this->addView(this->letter);
-
-        this->name = new aurore::Label();
-        this->name->setFontSize(17);
-        this->name->setSingleLine(true);
-        this->name->setHorizontalAlign(aurore::HorizontalAlign::CENTER);
-        this->name->setMarginTop(aurore::dp(7));
-        this->addView(this->name);
-
-        this->badge = new aurore::Label();
-        this->badge->setFontSize(15);
-        this->badge->setSingleLine(true);
-        this->badge->setHorizontalAlign(aurore::HorizontalAlign::CENTER);
-        this->badge->setThemeColor("textColor", "aurore/accent");
-        this->addView(this->badge);
-
-        // The console's focus: the cover the stick is on lifts a little and
-        // wears a ring, so a grid of covers says where the next press goes
-        this->setTransition("scale 140ms ease-out");
-        this->setStateStyle(aurore::StyleState::FOCUS, "scale", "1.05");
-    }
-
-    void draw(NVGcontext* vg, float x, float y, float width, float height, aurore::Style style,
-        aurore::FrameContext* ctx) override
-    {
-        aurore::RecyclingGridItem::draw(vg, x, y, width, height, style, ctx);
-        if (!this->isFocused())
-            return;
-
-        nvgBeginPath(vg);
-        nvgRoundedRect(vg, x + aurore::dp(1), y + aurore::dp(1), width - aurore::dp(2), height - aurore::dp(2),
-            aurore::dp(18));
-        nvgStrokeWidth(vg, aurore::dp(3));
-        nvgStrokeColor(vg, ctx->theme.getColor("aurore/accent"));
-        nvgStroke(vg);
-    }
-
-    void show(const titles::Title& title, const Verdict& verdict)
-    {
-        this->name->setText(title.name);
-        this->badge->setText(verdict.badge);
-        this->badge->setThemeColor("textColor", verdict.tone == Tone::Bad  ? "relay/bad"
-                                                   : verdict.tone == Tone::Warn ? "relay/warn"
-                                                                                : "relay/ok");
-
-        const bool hasIcon = !title.iconPath.empty();
-        this->picture->setVisibility(hasIcon ? aurore::Visibility::VISIBLE : aurore::Visibility::GONE);
-        this->letter->setVisibility(hasIcon ? aurore::Visibility::GONE : aurore::Visibility::VISIBLE);
-        if (hasIcon)
-            this->picture->setImageFromFileAsync(title.iconPath);
-        else
-        {
-            this->picture->clear();
-            this->letter->set(title.name);
-        }
-    }
-
-    void prepareForReuse() override
-    {
-        this->picture->clear();
-        this->name->setText("");
-        this->badge->setText("");
-    }
-
-  private:
-    aurore::Image* picture = nullptr;
-    LetterTile* letter     = nullptr;
-    aurore::Label* name    = nullptr;
-    aurore::Label* badge   = nullptr;
-};
 
 /// What the grid shows: the applications, in the order the console lists them.
 class TitleTiles : public aurore::RecyclingGridDataSource
@@ -224,13 +135,14 @@ class TitleTiles : public aurore::RecyclingGridDataSource
 
     aurore::RecyclingGridItem* cellForRow(aurore::RecyclingView* recycler, size_t index) override
     {
-        auto* cell = dynamic_cast<TitleTile*>(recycler->dequeueReusableCell("relay/title-tile"));
-        if (!cell || !this->items || index >= this->items->size())
-            return cell;
-
-        const Verdict none;
-        const Verdict& verdict = this->verdicts && index < this->verdicts->size() ? (*this->verdicts)[index] : none;
-        cell->show((*this->items)[index], verdict);
+        auto* cell = static_cast<CoverTile*>(recycler->dequeueReusableCell("relay/title-tile"));
+        const titles::Title& title = (*this->items)[index];
+        const Verdict& verdict     = (*this->verdicts)[index];
+        if (title.iconPath.empty())
+            cell->art()->showTitle(title.hex(), title.name);
+        else
+            cell->art()->showFile(title.iconPath, title.name);
+        cell->say(title.name, verdict.badge, verdict.tone);
         return cell;
     }
 
@@ -245,58 +157,20 @@ class TitleTiles : public aurore::RecyclingGridDataSource
 
 LibraryTab::LibraryTab()
 {
-    this->addView(pageHeader("Library", "Every application on this console"));
+    this->header = new PageHeader("Library", "Reading the console…");
+    this->density = new Pill("", "", [this]() { this->toggleDensity(); });
+    this->toggle  = new Pill("", "", [this]() { this->toggleView(); });
+    this->header->addAction(this->density);
+    this->header->addAction(this->toggle);
+    this->addView(this->header);
 
-    this->status = new aurore::Label();
-    this->status->setFontSize(20);
-    this->status->setMarginLeft(24);
-    this->status->setMarginTop(12);
-    this->status->setMarginBottom(8);
-    this->status->setText("Reading the console…");
-    this->addView(this->status);
-
-    // The two ways of looking at the same library: the covers, as the home
-    // menu has them, and the list with its sections and its clean-up
-    {
-        auto* bar = new aurore::Box(aurore::Axis::ROW);
-        bar->setGrow(0);
-        bar->setJustifyContent(aurore::JustifyContent::FLEX_END);
-        bar->setMarginRight(aurore::dp(20));
-        bar->setMarginBottom(aurore::dp(6));
-
-        this->density = new aurore::Button();
-        this->density->setFontSize(18);
-        this->density->registerClickAction([this](aurore::View*)
-            {
-            this->toggleDensity();
-            return true; });
-        bar->addView(this->density);
-
-        this->toggle = new aurore::Button();
-        this->toggle->setText("Show as rows");
-        this->toggle->setFontSize(18);
-        this->toggle->setMarginLeft(aurore::dp(12));
-        this->toggle->registerClickAction([this](aurore::View*)
-            {
-            this->toggleView();
-            return true; });
-        cadran::kit::fit_button(this->toggle);
-        bar->addView(this->toggle);
-        this->addView(bar);
-    }
-
-    this->grid = new SnappingGrid();
-    this->grid->setItemSpace(aurore::dp(16));
-    this->grid->setPadding(aurore::dp(6), aurore::dp(20), aurore::dp(20), aurore::dp(20));
-    this->grid->setGrow(1);
-    this->grid->registerCell("relay/title-tile", []() -> aurore::RecyclingGridItem* { return new TitleTile(); });
-    {
-        auto* tiles     = new TitleTiles();
-        tiles->items    = &this->items;
-        tiles->verdicts = &this->verdicts;
-        tiles->onOpen   = [this](size_t index) { this->choose(static_cast<int>(index)); };
-        this->grid->setDataSource(tiles, true);
-    }
+    this->grid = new CoverGrid(5);
+    this->grid->registerCell("relay/title-tile", []() -> aurore::RecyclingGridItem* { return new CoverTile(); });
+    auto* tiles     = new TitleTiles();
+    tiles->items    = &this->items;
+    tiles->verdicts = &this->verdicts;
+    tiles->onOpen   = [this](size_t index) { this->choose(static_cast<int>(index)); };
+    this->grid->setDataSource(tiles, true);
     this->addView(this->grid);
 
     this->list = makeList(&this->source);
@@ -311,16 +185,14 @@ LibraryTab::LibraryTab()
             info.version, info.title, emummcType());
     }
 
-    // The foot of the screen says what the keys do here, the way the console
-    // does: two ways of looking at the library, and how tightly it sits
-    this->registerAction("Rows or covers", aurore::BUTTON_X, [this](aurore::View*)
+    this->registerAction("Covers or list", aurore::BUTTON_X, [this](aurore::View*)
         {
         this->toggleView();
         return true; });
-
-    this->registerAction("Tighter or roomier", aurore::BUTTON_Y, [this](aurore::View*)
+    this->registerAction("Cover size", aurore::BUTTON_Y, [this](aurore::View*)
         {
-        this->toggleDensity();
+        if (this->covers)
+            this->toggleDensity();
         return true; });
 
     this->source.onSelect = [this](const Row& row)
@@ -361,70 +233,73 @@ void LibraryTab::reload()
                 return; // the tab was left while the console was being read
             this->loading = false;
             this->items   = found;
-            this->source.clear();
-
-            const std::set<std::string> waiting = waitingUpdates();
-            this->verdicts.clear();
-            this->verdicts.reserve(this->items.size());
-            for (const titles::Title& title : this->items)
-                this->verdicts.push_back(verdictOf(title, waiting));
-
-            if (this->items.empty())
-            {
-                this->status->setText("No applications on the console");
-                this->list->reloadData();
-                this->grid->reloadData();
-                return;
-            }
-
-            int tools = this->source.addSection("This NAND");
-            Row sweep;
-            sweep.title   = "Clean this NAND";
-            sweep.detail  = "Removes every title here, with its files, in one go";
-            sweep.payload = CLEAN_ROW;
-            sweep.opens   = true;
-            this->source.add(tools, sweep);
-
-            // Two sections wherever the emuMMC arrived with the other NAND's
-            // records: what this NAND holds, and what only the other one does
-            size_t here = 0;
-            for (const titles::Title& title : this->items)
-                if (title.here)
-                    here++;
-
-            if (here == this->items.size())
-            {
-                uint64_t used = 0;
-                for (const titles::Title& title : this->items)
-                    if (title.here)
-                        used += title.size;
-                const uint64_t freeBytes = relay::files::freeSpace(
-                    relay::paths::parent(relay::paths::downloadsDir()));
-
-                int section = this->source.addSection(
-                    std::to_string(here) + (here == 1 ? " application" : " applications") + "   " +
-                    relay::files::human(used) + " on the card   " + relay::files::human(freeBytes) + " free");
-                for (size_t i = 0; i < this->items.size(); i++)
-                    this->addRow(section, i);
-            }
-            else
-            {
-                int mine = this->source.addSection("Installed on this NAND  ·  " + std::to_string(here));
-                for (size_t i = 0; i < this->items.size(); i++)
-                    if (this->items[i].here)
-                        this->addRow(mine, i);
-
-                const size_t other = this->items.size() - here;
-                int theirs = this->source.addSection("From the other NAND  ·  " + std::to_string(other));
-                for (size_t i = 0; i < this->items.size(); i++)
-                    if (!this->items[i].here)
-                        this->addRow(theirs, i);
-            }
-
-            this->status->setText("Relay NX   ·   " + std::to_string(this->items.size()) + " applications");
-            this->list->reloadData();
-            this->grid->reloadData(); });
+            this->fill(); });
     });
+}
+
+void LibraryTab::fill()
+{
+    this->source.clear();
+
+    const std::set<std::string> waiting = waitingUpdates();
+    this->verdicts.clear();
+    uint64_t used  = 0;
+    size_t here    = 0;
+    size_t updates = 0;
+    for (const titles::Title& title : this->items)
+    {
+        this->verdicts.push_back(verdictOf(title, waiting));
+        updates += this->verdicts.back().tone == Tone::Warn;
+        here += title.here;
+        used += title.here ? title.size : 0;
+    }
+
+    if (this->items.empty())
+    {
+        this->header->setDetail("Nothing installed yet");
+        const int section = this->source.addSection("");
+        Row note;
+        note.note   = true;
+        note.glyph  = "gamepad";
+        note.title  = "No games on this console yet";
+        note.detail = "Pick one in Sources, and it shows up here once it is in.";
+        this->source.add(section, note);
+    }
+    else
+    {
+        // Two sections wherever the emuMMC arrived with the other NAND's
+        // records: what this NAND holds, and what only the other one does
+        const int mine = this->source.addSection(here == this->items.size() ? "" : "On this console");
+        for (size_t i = 0; i < this->items.size(); i++)
+            if (this->items[i].here)
+                this->addRow(mine, i);
+        const int theirs = this->source.addSection("Listed, but not installed here");
+        for (size_t i = 0; i < this->items.size(); i++)
+            if (!this->items[i].here)
+                this->addRow(theirs, i);
+
+        const int danger = this->source.addSection("Start over");
+        Row sweep;
+        sweep.title   = "Remove every game";
+        sweep.detail  = "Only on an emuMMC. It asks first";
+        sweep.glyph   = "trash";
+        sweep.tone    = Tone::Bad;
+        sweep.payload = CLEAN_ROW;
+        sweep.opens   = true;
+        this->source.add(danger, sweep);
+
+        std::string line = std::to_string(here) + (here == 1 ? " game" : " games");
+        if (used > 0)
+            line += "  ·  " + files::human(used);
+        line += "  ·  " + files::human(files::freeSpace(paths::parent(paths::downloadsDir()))) + " free";
+        if (updates > 0)
+            line += "  ·  " + std::to_string(updates) + (updates == 1 ? " update waiting" : " updates waiting");
+        this->header->setDetail(line);
+    }
+
+    this->applyView();
+    this->list->reloadData();
+    this->grid->reloadData();
 }
 
 void LibraryTab::clean()
@@ -442,7 +317,7 @@ void LibraryTab::clean()
         return;
     }
 
-    confirm("Clean this NAND?",
+    confirm("Remove every game?",
         "This is an emuMMC boot (" + info.version + ", " +
             (kind == 1 ? "partition" : "file") + " emuMMC).\n\n"
         "Every title it knows about is removed: record, entry and files, from the card and from "
@@ -471,45 +346,28 @@ void LibraryTab::clean()
 
 void LibraryTab::applyView()
 {
-    if (!this->grid || !this->list)
-        return;
-
-    this->grid->setVisibility(this->covers ? aurore::Visibility::VISIBLE : aurore::Visibility::GONE);
-    this->list->setVisibility(this->covers ? aurore::Visibility::GONE : aurore::Visibility::VISIBLE);
-
-    if (this->toggle)
-    {
-        this->toggle->setText(this->covers ? "Show as rows" : "Show as covers");
-        cadran::kit::fit_button(this->toggle);
-    }
+    // With nothing to show as covers, the list is what says so
+    const bool grid = this->covers && !(this->items.empty() && !this->loading);
+    this->grid->setVisibility(grid ? aurore::Visibility::VISIBLE : aurore::Visibility::GONE);
+    this->list->setVisibility(grid ? aurore::Visibility::GONE : aurore::Visibility::VISIBLE);
+    this->density->setVisibility(grid ? aurore::Visibility::VISIBLE : aurore::Visibility::GONE);
+    this->setDefaultFocusedIndex(grid ? 1 : 2);
+    this->toggle->setText(this->covers ? "List" : "Covers");
 }
 
 void LibraryTab::applyDensity()
 {
-    if (!this->grid)
-        return;
-
     const bool compact = Config::get().gridDensity == "compact";
-    this->grid->setSpanCount(compact ? 7 : 5);
-    this->grid->setItemHeight(aurore::dp(compact ? 172 : 228));
-    if (auto* snapping = dynamic_cast<SnappingGrid*>(this->grid))
-        snapping->setRowStep(aurore::dp(compact ? 188 : 244));
-
-    if (this->density)
-    {
-        this->density->setText(compact ? "Roomier" : "Tighter");
-        cadran::kit::fit_button(this->density);
-    }
+    this->grid->setSpan(compact ? 7 : 5);
+    this->density->setText(compact ? "Bigger covers" : "Smaller covers");
 }
 
 void LibraryTab::toggleDensity()
 {
-    Config& config      = Config::get();
-    config.gridDensity  = config.gridDensity == "compact" ? "comfortable" : "compact";
+    Config& config     = Config::get();
+    config.gridDensity = config.gridDensity == "compact" ? "comfortable" : "compact";
     config.save();
     this->applyDensity();
-
-    aurore::Application::giveFocus(static_cast<aurore::View*>(this->density));
 }
 
 void LibraryTab::toggleView()
@@ -526,14 +384,15 @@ void LibraryTab::toggleView()
 void LibraryTab::addRow(int section, size_t index)
 {
     const titles::Title& title = this->items[index];
-    const Verdict verdict = index < this->verdicts.size() ? this->verdicts[index] : Verdict{};
+    const Verdict& verdict     = this->verdicts[index];
     Row row;
     row.title   = title.name;
     row.detail  = title.author;
     row.badge   = verdict.badge;
     row.tone    = verdict.tone;
     row.payload = static_cast<int>(index);
-    row.icon    = title.iconPath.empty() ? "" : title.iconPath;
+    row.thumb   = title.hex();
+    row.icon    = title.iconPath;
     row.opens   = true;
     this->source.add(section, row);
 }
@@ -544,51 +403,55 @@ void LibraryTab::choose(int index)
         return;
 
     const titles::Title title = this->items[static_cast<size_t>(index)];
+    std::string about         = title.version.empty() ? "" : "Version " + title.version;
+    if (title.size > 0)
+        about += (about.empty() ? "" : "  ·  ") + files::human(title.size);
 
-    // Two buttons: start it, or take it back out of the console. Removal is
-    // here, next to the thing being removed, on purpose.
-    auto* dialog = new aurore::Dialog(title.name + "\n\nTitle id " + title.hex() + "   ·   Version " +
-                                      title.version);
-    dialog->addButton("Start", [title]()
-        {
+    std::vector<::ui::Choice> choices;
+    if (title.here)
+        choices.push_back(::ui::Choice("Start", [title]()
+            {
             std::string error;
             if (!titles::launch(title.id, error))
-                notify("Cannot start " + title.name, error); });
-    dialog->addButton("Inspect", [this, title]()
+                notify("Cannot start " + title.name, error); }, "gamepad"));
+    choices.push_back(::ui::Choice("Save its details to the logs", [title]()
         {
-            // The console's own entry, written out in the shape an install
-            // builds, so the two can be compared without touching either
-            std::string report = install::describeEntry(title.id);
-            files::writeFile(paths::join(paths::logsDir(), "entry-" + title.hex() + ".txt"),
-                title.name + "\nTitle id " + title.hex() + "\n\n" + report);
-            notify("Entry written to logs", "entry-" + title.hex() + ".txt"); });
-    dialog->addButton("Remove", [this, title]()
-        {
-            confirm("Remove " + title.name + "?",
-                title.here ? "Its record, its entry and its contents are deleted from the card. "
-                             "Saves are kept."
-                           : "This NAND has no content for it — the record was left by the other "
-                             "NAND's install. Its record is dropped here; the other NAND is untouched.",
-                "Remove", [this, title]()
-                {
-                    auto* working = ui::working("Removing " + title.name);
-                    aurore::async([this, title, working]()
-                        {
-                        install::Removed gone = install::remove(title.id,
-                            [working](const std::string& line)
-                            { aurore::sync([working, line]() { working->setText(line); }); });
+        // The console's own entry, written out in the shape an install
+        // builds, so the two can be compared without touching either
+        const std::string report = install::describeEntry(title.id);
+        files::writeFile(paths::join(paths::logsDir(), "entry-" + title.hex() + ".txt"),
+            title.name + "\nTitle id " + title.hex() + "\n\n" + report);
+        toast("Saved in the logs"); }, "file"));
+    choices.push_back(::ui::Choice("Remove", [this, title]() { this->remove(title); }, "trash", "", "",
+        ::ui::Choice::Tone::DANGER));
+    ::ui::pick_actions(title.name, choices, about);
+}
 
-                        aurore::sync([this, working, gone, title]()
-                            {
-                            working->close();
-                            files::writeFile(paths::join(paths::logsDir(), "remove.txt"),
-                                title.name + "\n" + gone.steps);
-                            if (!gone.ok)
-                                notify("Could not remove " + title.name, gone.error);
-                            this->reload(); });
-                        });
-                }); });
-    dialog->open();
+void LibraryTab::remove(const titles::Title& title)
+{
+    ::ui::confirm_danger("Remove " + title.name + "?\n\n" +
+                             (title.here ? "The game, its update and its add-ons are deleted. Saves are kept."
+                                         : "Only its name is left here, by an install somewhere else. That is what "
+                                           "goes; nothing on the other side is touched."),
+        "Remove", [this, title]()
+        {
+            auto* working = ui::working("Removing " + title.name);
+            aurore::async([this, title, working]()
+                {
+                install::Removed gone = install::remove(title.id,
+                    [working](const std::string& line)
+                    { aurore::sync([working, line]() { working->setText(line); }); });
+
+                aurore::sync([this, working, gone, title]()
+                    {
+                    working->close();
+                    files::writeFile(paths::join(paths::logsDir(), "remove.txt"), title.name + "\n" + gone.steps);
+                    if (gone.ok)
+                        toast("Removed " + title.name);
+                    else
+                        notify("Could not remove " + title.name, gone.error);
+                    this->reload(); }); });
+        });
 }
 
 } // namespace relay::ui

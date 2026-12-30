@@ -20,11 +20,12 @@ class FilesTab : public Page
   private:
     void open(const std::string& path);
     void reload();
+    bool goUp();
     void choose(const Row& row);
 
     ListSource source;
-    aurore::RecyclerFrame* list = nullptr;
-    aurore::Label* path         = nullptr;
+    RowList* list      = nullptr;
+    PageHeader* header = nullptr;
     std::string folder          = "sdmc:/";
     std::vector<files::Entry> entries;
     bool atRoot = true;

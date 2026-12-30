@@ -10,10 +10,16 @@
 #include "core/install.hpp"
 #include "core/console.hpp"
 #include "core/package.hpp"
+#include "core/recent.hpp"
+#include "core/titles.hpp"
 #include "core/covers.hpp"
 #include "core/sources.hpp"
 
+#include <aurore/cadran/ui/cadran_kit.hpp>
 #include <aurore/cadran/ui/ui.hpp>
+
+#include <algorithm>
+#include <map>
 
 namespace relay::ui
 {
@@ -25,6 +31,7 @@ constexpr int ROW_SOURCE      = 1;
 constexpr int ROW_ADD         = 2;
 constexpr int ROW_DOWNLOADS   = 3;
 constexpr int ROW_DBI         = 4;
+constexpr int ROW_PASS        = 6;
 constexpr int ROW_IMPORT      = 7;
 constexpr int ROW_PAIR        = 9;
 constexpr int ROW_CONSOLE     = 10;
@@ -82,39 +89,17 @@ std::string count(size_t n, const char* one, const char* many)
     return std::to_string(n) + " " + (n == 1 ? one : many);
 }
 
-std::string adapterLabel(const std::string& adapter)
-{
-    if (adapter == "index-json")
-        return "catalog.json";
-    if (adapter == "html-links" || adapter == "dir-index" || adapter == "html")
-        return "link list";
-    if (adapter == "ultranx")
-        return "catalogue";
-    if (adapter == "game page")
-        return "game page";
-    return "auto";
-}
-
 } // namespace
 
 SourcesTab::SourcesTab()
 {
-    this->addView(pageHeader("Sources", "Where the catalogues are read from"));
-
-    this->status = new aurore::Label();
-    this->status->setFontSize(20);
-    this->status->setMarginLeft(24);
-    this->status->setMarginTop(12);
-    this->status->setMarginBottom(8);
-    this->addView(this->status);
-
-    this->empty = emptyState("server", "No sources yet",
-        "A source is a server that lists what it has. Add its address, or bring over the ones DBI "
-        "on this card is already set up with — both are further down this page.");
-    this->addView(this->empty);
+    this->header = new PageHeader("Sources", "");
+    this->header->addAction(new Pill("plus", "Add a source", [this]() { this->addSource(); }));
+    this->addView(this->header);
 
     this->list = makeList(&this->source);
     this->addView(this->list);
+    this->setDefaultFocusedIndex(1); // the rows, before the heading
 
     this->source.onSelect = [this](const Row& row)
     { this->choose(row); };
@@ -127,106 +112,60 @@ void SourcesTab::reload()
     Config& config = Config::get();
     this->source.clear();
 
-    int sources = this->source.addSection("Sources");
+    const auto add = [this](int section, const char* glyph, const std::string& title, const std::string& detail,
+                         int payload, const std::string& badge = "", Tone tone = Tone::None)
+    {
+        Row row;
+        row.glyph   = glyph;
+        row.title   = title;
+        row.detail  = detail;
+        row.badge   = badge;
+        row.tone    = tone;
+        row.payload = payload;
+        row.opens   = true;
+        this->source.add(section, row);
+    };
+
+    const int catalogues = this->source.addSection("Browse");
+    if (config.sources.empty())
+    {
+        Row note;
+        note.note   = true;
+        note.glyph  = "globe";
+        note.title  = "No sources yet";
+        note.detail = "A source is a server that lists what it has. Add its address, or bring over the ones DBI uses.";
+        this->source.add(catalogues, note);
+    }
     for (size_t i = 0; i < config.sources.size(); i++)
     {
         const Source& source = config.sources[i];
-        Row row;
-        row.title   = source.name;
-        row.detail  = source.url;
-        row.badge   = adapterLabel(source.adapter);
-        row.payload = ROW_SOURCE * 1000 + static_cast<int>(i);
-        row.opens   = true;
-        this->source.add(sources, row);
+        const bool github    = source.adapter == "github" || source.url.compare(0, 7, "github:") == 0;
+        add(catalogues, github ? "code" : "globe", source.name,
+            github ? source.url.substr(source.url.find(':') + 1) + " on GitHub" : http::host(source.url),
+            ROW_SOURCE * 1000 + static_cast<int>(i));
     }
 
-    Row pair;
-    pair.title   = "Pair this console…";
-    pair.detail  = "The eight characters from your notUltraNX profile";
-    pair.payload = ROW_PAIR;
-    pair.opens   = true;
-    this->source.add(sources, pair);
+    bool signedIn = false;
+    for (const Source& source : config.sources)
+        for (const std::string& header : source.headers)
+            signedIn |= header.compare(0, 7, "Cookie:") == 0 || header.compare(0, 14, "Authorization:") == 0;
 
-    Row import;
-    import.title   = "Reload DBI's servers";
-    import.detail  = "The servers in /switch/DBI/dbi.locations";
-    import.payload = ROW_IMPORT;
-    import.opens   = true;
-    this->source.add(sources, import);
+    const int account = this->source.addSection("Your notUltraNX account");
+    add(account, "user", signedIn ? "Sign in again" : "Sign in", "Downloads belong to your account", ROW_SIGNIN,
+        signedIn ? "Signed in" : "Not signed in", signedIn ? Tone::Ok : Tone::None);
+    add(account, "phone", "Pair this console", "With the eight characters from your profile", ROW_PAIR);
+    add(account, "key", "Paste a session", "Instead of signing in", ROW_COOKIE);
+    add(account, "chip", "About this console", "Its serial number and device id, for pairing by hand", ROW_CONSOLE);
 
-    Row add;
-    add.title   = "Add a source URL…";
-    add.detail  = "A server of your own, or any site with a listing";
-    add.payload = ROW_ADD;
-    add.opens   = true;
-    this->source.add(sources, add);
-
-    int places = this->source.addSection("Places");
-
-    Row signin;
-    signin.title   = "Sign in…";
-    signin.detail  = "NotUltraNX username and password";
-    signin.badge   = [&config]()
-    {
-        for (const Source& source : config.sources)
-            for (const std::string& header : source.headers)
-                if (header.compare(0, 7, "Cookie:") == 0)
-                    return std::string("signed in");
-        return std::string("not signed in");
-    }();
-    signin.payload = ROW_SIGNIN;
-    signin.opens   = true;
-    this->source.add(places, signin);
-
-    Row cookie;
-    cookie.title   = "Session cookie…";
-    cookie.detail  = "Paste a session by hand, instead of signing in";
-    cookie.badge   = [&config]()
-    {
-        for (const Source& source : config.sources)
-            for (const std::string& header : source.headers)
-                if (header.compare(0, 7, "Cookie:") == 0)
-                    return std::string("set");
-        return std::string("none");
-    }();
-    cookie.payload = ROW_COOKIE;
-    cookie.opens   = true;
-    this->source.add(places, cookie);
-
-    Row consoleRow;
-    consoleRow.title   = "This console…";
-    consoleRow.detail  = "Serial number and device id, for a pairing done by hand";
-    consoleRow.payload = ROW_CONSOLE;
-    consoleRow.opens   = true;
-    this->source.add(places, consoleRow);
-    Row downloads;
-    downloads.title   = "Packages folder";
-    downloads.detail  = paths::display(config.downloadDir);
-    downloads.payload = ROW_DOWNLOADS;
-    downloads.opens   = true;
-    this->source.add(places, downloads);
-
+    const int setup         = this->source.addSection("Setup");
     const std::string found = relay::dbi::find();
-    Row dbi;
-    dbi.title   = "Installer";
-    dbi.detail  = found.empty() ? "put dbi.nro in /switch/" : paths::display(found);
-    dbi.badge   = found.empty() ? "missing" : "found";
-    dbi.payload = ROW_DBI;
-    dbi.opens   = true;
-    this->source.add(places, dbi);
+    add(setup, "folder", "Packages folder", paths::display(config.downloadDir), ROW_DOWNLOADS);
+    add(setup, "server", "Bring over DBI's servers", "Adds the ones DBI is set up with on this card", ROW_IMPORT);
+    add(setup, "file", "Where DBI is", found.empty() ? "Not found. Put dbi.nro in /switch" : paths::display(found), ROW_DBI);
+    add(setup, "upload", "Hand packages to DBI", "Only some builds of DBI take one when they start", ROW_PASS,
+        config.dbiPassPath ? "On" : "Off", config.dbiPassPath ? Tone::Ok : Tone::None);
 
-    Row pass;
-    pass.title   = "Start DBI with the package";
-    pass.detail  = "For a build of DBI that takes the file as its argument";
-    pass.badge   = config.dbiPassPath ? "on" : "off";
-    pass.payload = 6;
-    pass.opens   = true;
-    this->source.add(places, pass);
-
-    this->status->setText("Relay NX   ·   " + count(config.sources.size(), "source", "sources"));
-    if (this->empty)
-        this->empty->setVisibility(config.sources.empty() ? aurore::Visibility::VISIBLE
-                                                          : aurore::Visibility::GONE);
+    this->header->setDetail(count(config.sources.size(), "place", "places") + " to get games and homebrew from");
     this->list->reloadData();
 }
 
@@ -479,7 +418,7 @@ void SourcesTab::choose(const Row& row)
                     paths::ensureDirs();
                     this->reload(); });
             return;
-        case 6:
+        case ROW_PASS:
             config.dbiPassPath = !config.dbiPassPath;
             config.save();
             this->reload();
@@ -547,161 +486,104 @@ void SourcesTab::openCatalog(size_t index)
 namespace
 {
 
-// A cover in the catalogue grid: the game's box, and its name under it.
-class CoverCell : public aurore::RecyclingGridItem
+namespace kit = cadran::kit;
+
+/// Cadran has no magnifier: a ring and its handle
+class SearchGlyph : public aurore::View
 {
   public:
-    CoverCell()
+    SearchGlyph()
     {
-        this->setAxis(aurore::Axis::COLUMN);
-        this->setAlignItems(aurore::AlignItems::STRETCH);
-
-        this->picture = new aurore::Image();
-        this->picture->setScalingType(aurore::ImageScalingType::FILL);
-        this->picture->setCornerRadius(aurore::dp(8));
-        this->picture->setGrow(1);
-        this->addView(this->picture);
-
-        this->caption = new aurore::Label();
-        this->caption->setFontSize(16);
-        this->caption->setHorizontalAlign(aurore::HorizontalAlign::CENTER);
-        this->caption->setMarginTop(aurore::dp(6));
-        this->addView(this->caption);
-
-        // As on the console: the focused cover lifts and wears a ring
-        this->setTransition("scale 140ms ease-out");
-        this->setStateStyle(aurore::StyleState::FOCUS, "scale", "1.05");
+        this->setWidth(aurore::dp(20));
+        this->setHeight(aurore::dp(20));
+        this->setShrink(0);
     }
 
-    void draw(NVGcontext* vg, float x, float y, float width, float height, aurore::Style style,
-        aurore::FrameContext* ctx) override
+    void draw(NVGcontext* vg, float x, float y, float width, float height, aurore::Style, aurore::FrameContext* ctx) override
     {
-        aurore::RecyclingGridItem::draw(vg, x, y, width, height, style, ctx);
-        if (!this->isFocused())
-            return;
-
         nvgBeginPath(vg);
-        nvgRoundedRect(vg, x + aurore::dp(1), y + aurore::dp(1), width - aurore::dp(2), height - aurore::dp(2),
-            aurore::dp(10));
-        nvgStrokeWidth(vg, aurore::dp(3));
-        nvgStrokeColor(vg, ctx->theme.getColor("aurore/accent"));
+        nvgCircle(vg, x + width * 0.42f, y + height * 0.42f, width * 0.3f);
+        nvgMoveTo(vg, x + width * 0.64f, y + height * 0.64f);
+        nvgLineTo(vg, x + width * 0.88f, y + height * 0.88f);
+        nvgStrokeWidth(vg, aurore::dp(2));
+        nvgLineCap(vg, NVG_ROUND);
+        nvgStrokeColor(vg, this->a(ctx->theme["cadran/text2"]));
         nvgStroke(vg);
     }
-
-    void show(size_t index, const std::string& titleId, const std::string& title, const std::string& art)
-    {
-        this->index   = index;
-        this->titleId = titleId;
-        this->caption->setText(title);
-
-        // A source with no pictures of its own borrows the ones another
-        // catalogue has for the same title
-        const std::string url = art.empty() ? relay::covers::artFor(titleId) : art;
-
-        std::vector<unsigned char> pixels;
-        if (relay::covers::ready(titleId) && relay::covers::read(titleId, pixels))
-        {
-            this->picture->setImageFromRGBA(pixels.data(), relay::covers::SIZE, relay::covers::SIZE);
-            this->shown = true;
-            return;
-        }
-
-        this->picture->clear();
-        if (url.empty())
-            return;
-
-        // Fetched and decoded off the frame; shown only if this cell is still
-        // the one showing that title when it comes back
-        auto alive = this->alive;
-        aurore::async([this, alive, titleId, url]()
-            {
-            std::vector<unsigned char> fetched;
-            const bool ok = relay::covers::load(titleId, url, fetched);
-            aurore::sync([this, alive, titleId, ok, fetched = std::move(fetched)]()
-                {
-                if (!*alive || !ok || this->titleId != titleId)
-                    return;
-                this->picture->setImageFromRGBA(fetched.data(), relay::covers::SIZE, relay::covers::SIZE);
-                this->shown = true;
-                });
-            });
-    }
-
-    void frame(aurore::FrameContext* ctx) override
-    {
-        aurore::RecyclingGridItem::frame(ctx);
-
-        // A cover fetched while this cell was already on screen: picked up
-        // here rather than waiting for the cell to be recycled
-        if (!this->titleId.empty() && !this->shown && (++this->ticks % 20) == 0 &&
-            relay::covers::ready(this->titleId))
-        {
-            std::vector<unsigned char> pixels;
-            if (relay::covers::read(this->titleId, pixels))
-            {
-                this->picture->setImageFromRGBA(pixels.data(), relay::covers::SIZE, relay::covers::SIZE);
-                this->shown = true;
-            }
-        }
-    }
-
-    /// Which of the page's items this is: what Y on it acts on
-    size_t getIndex() const { return this->index; }
-
-    void prepareForReuse() override
-    {
-        this->shown = false;
-        this->index = 0;
-        this->titleId.clear();
-        this->picture->clear();
-        this->caption->setText("");
-    }
-
-  private:
-    aurore::Image* picture = nullptr;
-    aurore::Label* caption = nullptr;
-    std::string titleId;
-    size_t index = 0;
-    bool shown  = false;
-    int ticks   = 0;
-    std::shared_ptr<bool> alive = std::make_shared<bool>(true);
 };
 
-/// What the grid shows: the page of the catalogue on screen, four covers wide.
-class CoverSource : public aurore::RecyclingGridDataSource
+/// A game and everything the catalogue holds for it: the game itself, its
+/// update, its add-ons. A shelf shows games, not the files they come in
+struct Game
+{
+    std::string id; ///< the game's own title id, "" when the source has none
+    std::string name;
+    std::vector<size_t> parts; ///< in the order they are installed
+};
+
+titles::Part partOf(const sources::Item& item)
+{
+    // The catalogue files every part under the game's id and says which part
+    // it is in the title; a shop says it with the id in the file's name
+    if (item.title.ends_with(" — update") || item.filename.find("] update.") != std::string::npos)
+        return titles::Part::Update;
+    if (item.title.find(" — DLC") != std::string::npos || item.filename.find("[DLC") != std::string::npos)
+        return titles::Part::AddOn;
+    const uint64_t id = titles::idInName(item.filename);
+    return id == 0 ? titles::Part::Game : titles::partOf(id);
+}
+
+/// What the grid shows: the games of the page on screen.
+class GameShelf : public aurore::RecyclingGridDataSource
 {
   public:
-    std::vector<sources::Item>* items = nullptr;
-    std::vector<size_t> indices;
-    std::function<void(size_t)> onOpen;
+    std::vector<Game> games;
+    const std::vector<sources::Item>* items = nullptr;
+    std::function<void(const Game&)> onOpen;
 
-    size_t getItemCount() override { return this->indices.size(); }
+    size_t getItemCount() override { return this->games.size(); }
 
     aurore::RecyclingGridItem* cellForRow(aurore::RecyclingView* recycler, size_t index) override
     {
-        auto* cell = dynamic_cast<CoverCell*>(recycler->dequeueReusableCell("relay/cover"));
-        if (!cell || !this->items || index >= this->indices.size())
-            return cell;
+        auto* tile       = static_cast<CoverTile*>(recycler->dequeueReusableCell("relay/cover"));
+        const Game& game = this->games[index];
 
-        const sources::Item& item = (*this->items)[this->indices[index]];
-        cell->show(this->indices[index], item.titleId.empty() ? item.filename : item.titleId, item.title, item.art);
-        return cell;
+        size_t updates = 0;
+        size_t addOns  = 0;
+        std::string art;
+        uint64_t size = 0;
+        for (size_t part : game.parts)
+        {
+            const sources::Item& item = (*this->items)[part];
+            updates += partOf(item) == titles::Part::Update;
+            addOns += partOf(item) == titles::Part::AddOn;
+            if (partOf(item) == titles::Part::Game)
+                size = item.size;
+            if (art.empty())
+                art = item.art;
+        }
+
+        std::string line = size > 0 ? files::human(size) : "";
+        if (addOns > 0)
+            line += (line.empty() ? "" : "  ·  ") + std::to_string(addOns) + " DLC";
+        tile->art()->showTitle(game.id, game.name, art);
+        tile->say(game.name, line.empty() && updates > 0 ? "Update" : line, Tone::None);
+        return tile;
     }
 
     void onItemSelected(aurore::View*, size_t index) override
     {
-        if (this->onOpen && index < this->indices.size())
-            this->onOpen(this->indices[index]);
+        if (this->onOpen && index < this->games.size())
+            this->onOpen(this->games[index]);
     }
 };
 
-// The listing of one source: rows of packages, each one a download.
+// The listing of one source.
 //
-// A catalogue of thousands of titles is read once, whole, and sorted A-Z —
-// the service pages twenty at a time and ignores every sort parameter, so a
-// page of its own has no order worth keeping. Once it's here, paging and
-// searching are local and instant, and the answer to "is there a C after the
-// Bs?" is the same on every page.
+// A catalogue of thousands of files is read once, whole, and gathered into
+// games sorted A to Z — the service pages twenty at a time and ignores every
+// sort parameter, so a page of its own has no order worth keeping. Once it is
+// here, paging and searching are local and instant.
 class CatalogView : public aurore::Box
 {
   public:
@@ -710,82 +592,65 @@ class CatalogView : public aurore::Box
         this->setAxis(aurore::Axis::COLUMN);
         this->setGrow(1);
 
-        // Pages twice over: above the rows and under them
-        this->pagerBottom = this->makePager();
-        this->searchField = this->makeSearchField();
-
-        this->status = new aurore::Label();
-        this->status->setFontSize(20);
-        this->status->setMarginLeft(24);
-        this->status->setMarginTop(12);
-        this->status->setMarginBottom(8);
-        this->addView(this->status);
-
-        // Search and pages share a row under the header: the field on the
-        // left, the pages on the right
         auto* toolbar = new aurore::Box(aurore::Axis::ROW);
-        toolbar->setGrow(0);
+        toolbar->setShrink(0);
         toolbar->setAlignItems(aurore::AlignItems::CENTER);
-        toolbar->setJustifyContent(aurore::JustifyContent::SPACE_BETWEEN);
-        toolbar->setPaddingLeft(aurore::dp(24));
-        toolbar->setPaddingRight(aurore::dp(24));
-        toolbar->setMarginTop(aurore::dp(4));
-        toolbar->setMarginBottom(aurore::dp(10));
+        toolbar->setPadding(aurore::dp(16), aurore::dp(28), aurore::dp(12), aurore::dp(28));
+        toolbar->setGap(aurore::dp(12));
 
-        this->searchField->setMarginTop(0);
-        this->searchField->setMarginBottom(0);
-        this->searchField->setAlignSelf(aurore::AlignSelf::AUTO);
-        toolbar->addView(this->searchField);
+        toolbar->addView(this->makeSearchField());
 
-        this->pagerBottom->setMarginTop(0);
-        this->pagerBottom->setMarginBottom(0);
-        this->pagerBottom->setAlignSelf(aurore::AlignSelf::AUTO);
+        this->status = kit::label("", 16, "cadran/text2");
+        this->status->setSingleLine(true);
+        this->status->setGrow(1);
+        this->status->setWidth(0);
+        this->status->setMarginLeft(aurore::dp(8));
+        toolbar->addView(this->status);
 
-        // The pages and the reload, together on the right
-        auto* right = new aurore::Box(aurore::Axis::ROW);
-        right->setGrow(0);
-        right->setAlignItems(aurore::AlignItems::CENTER);
-        right->setJustifyContent(aurore::JustifyContent::CENTER);
-        right->addView(this->makeReloadButton());
-        right->addView(this->pagerBottom);
-        toolbar->addView(right);
+        this->signInPill = new Pill("user", "Sign in", [this]() { this->askSignIn(); }, true);
+        this->signInPill->setVisibility(aurore::Visibility::GONE);
+        toolbar->addView(this->signInPill);
+        toolbar->addView(new Pill("refresh", "Reload", [this]() { this->fetch(true); }));
 
+        this->pager = new aurore::Box(aurore::Axis::ROW);
+        this->pager->setAlignItems(aurore::AlignItems::CENTER);
+        this->pager->setGap(aurore::dp(10));
+        this->pager->setShrink(0);
+        this->pager->addView(new Pill("chevron-left", "", [this]() { this->turn(-1); }));
+        this->pageLabel = kit::label("", 16, "cadran/text2");
+        this->pageLabel->setSingleLine(true);
+        this->pager->addView(this->pageLabel);
+        this->pager->addView(new Pill("chevron-right", "", [this]() { this->turn(1); }));
+        this->pager->setVisibility(aurore::Visibility::GONE);
+        toolbar->addView(this->pager);
         this->addView(toolbar);
 
         this->list = makeList(&this->source);
         this->addView(this->list);
 
-        // The same page as covers, four wide, when the source brings pictures
-        this->coverData        = new CoverSource();
-        this->coverData->items = &this->all;
-        this->coverData->onOpen = [this](size_t index)
-        {
-            Row row;
-            row.payload = static_cast<int>(index);
-            this->choose(row);
-        };
-
-        this->grid = new SnappingGrid();
-        this->grid->setSpanCount(4);
-        this->grid->setItemSpace(aurore::dp(16));
-        this->grid->setPadding(aurore::dp(20));
-        this->grid->registerCell("relay/cover", []() -> aurore::RecyclingGridItem* { return new CoverCell(); });
-        this->grid->setDataSource(this->coverData, false);
-        // The end of the page, told by the grid itself: the bottom pager is
-        // for the moment the last row comes into view
-        this->grid->onEndReached([this]() { this->atEnd = true; });
+        this->shelf         = new GameShelf();
+        this->shelf->items  = &this->all;
+        this->shelf->onOpen = [this](const Game& game) { this->open(game); };
+        this->grid          = new CoverGrid(6);
+        this->grid->registerCell("relay/cover", []() -> aurore::RecyclingGridItem* { return new CoverTile(); });
+        this->grid->setDataSource(this->shelf, true);
         this->grid->setVisibility(aurore::Visibility::GONE);
-        this->grid->setGrow(1);
         this->addView(this->grid);
 
         this->source.onSelect = [this](const Row& row)
         { this->choose(row); };
 
-        // Registered once: an action added on every rebuild would be a second
-        // "Options" in the foot for every page turned
-        this->registerAction("Options", aurore::BUTTON_Y, [this](aurore::View*)
+        this->registerAction("Search", aurore::BUTTON_X, [this](aurore::View*)
             {
-            this->optionsOnFocused();
+            this->askSearch();
+            return true; });
+        this->registerAction("Previous page", aurore::BUTTON_LB, [this](aurore::View*)
+            {
+            this->turn(-1);
+            return true; });
+        this->registerAction("Next page", aurore::BUTTON_RB, [this](aurore::View*)
+            {
+            this->turn(1);
             return true; });
 
         this->fetch(false);
@@ -793,318 +658,112 @@ class CatalogView : public aurore::Box
 
     ~CatalogView() override { *this->alive = false; }
 
-    /// A small pill that reads the catalogue again, from the site
-    aurore::Box* makeReloadButton()
-    {
-        auto* bar = new aurore::Box(aurore::Axis::ROW);
-        bar->setGrow(0);
-        bar->setAlignItems(aurore::AlignItems::CENTER);
-        bar->setJustifyContent(aurore::JustifyContent::CENTER);
-        bar->setMarginRight(aurore::dp(12));
-        bar->setPadding(aurore::dp(6), aurore::dp(16), aurore::dp(6), aurore::dp(16));
-        bar->setCornerRadius(aurore::dp(24));
-        bar->setFocusable(true);
-        bar->setHeight(aurore::dp(58));
-
-        NVGcolor surface = aurore::Application::getTheme().getColor("aurore/highlight/background");
-        surface.a        = 0.72f;
-        bar->setBackgroundColor(surface);
-
-        NVGcolor rim = aurore::Application::getTheme().getColor("aurore/text");
-        rim.a        = 0.35f;
-        bar->setBorderColor(rim);
-
-        auto* label = new aurore::Label();
-        label->setText("Reload");
-        label->setFontSize(aurore::dp(19));
-        label->setWidth(aurore::dp(66));
-        label->setHorizontalAlign(aurore::HorizontalAlign::CENTER);
-        NVGcolor writing = aurore::Application::getTheme().getColor("aurore/text");
-        writing.a        = 0.85f;
-        label->setTextColor(writing);
-        bar->addView(label);
-
-        bar->registerClickAction([this](aurore::View*)
-            {
-            this->fetch(true);
-            return true;
-            });
-
-        return bar;
-    }
-
-    /// L and R turn the pages, the way a list with pages should
-    void registerPageKeys(int pages, int current)
-    {
-        if (this->pageKeysDone)
-            return;
-        this->pageKeysDone = true;
-
-        this->registerAction("Previous page", aurore::BUTTON_LB, [this](aurore::View*)
-            {
-            if (this->offset >= ROWS_PER_PAGE)
-            {
-                this->offset -= ROWS_PER_PAGE;
-                this->rebuild();
-            }
-            return true;
-            });
-
-        this->registerAction("Next page", aurore::BUTTON_RB, [this](aurore::View*)
-            {
-            const size_t pages = (this->matched.size() + ROWS_PER_PAGE - 1) / ROWS_PER_PAGE;
-            if ((this->offset / ROWS_PER_PAGE) + 1 < static_cast<int>(pages))
-            {
-                this->offset += ROWS_PER_PAGE;
-                this->rebuild();
-            }
-            return true;
-            });
-        (void)pages;
-        (void)current;
-    }
-
-    /// The search, in the furniture rather than in the list: a pill holding
-    /// what is being looked for, and the keyboard behind it
-    aurore::Box* makeSearchField()
-    {
-        auto* bar = new aurore::Box(aurore::Axis::ROW);
-        bar->setGrow(0);
-        bar->setAlignItems(aurore::AlignItems::CENTER);
-        bar->setJustifyContent(aurore::JustifyContent::CENTER);
-        bar->setMarginRight(aurore::dp(8));
-        bar->setPadding(aurore::dp(6), aurore::dp(12), aurore::dp(6), aurore::dp(12));
-        bar->setCornerRadius(aurore::dp(24));
-        bar->setFocusable(true);
-
-        NVGcolor surface = aurore::Application::getTheme().getColor("aurore/highlight/background");
-        surface.a        = 0.72f;
-        bar->setBackgroundColor(surface);
-
-        NVGcolor rim = aurore::Application::getTheme().getColor("aurore/text");
-        rim.a        = 0.35f;
-        bar->setBorderColor(rim);
-
-        // The field inside: what it is for, or what it holds
-        auto* field = new aurore::Box(aurore::Axis::ROW);
-        field->setWidth(aurore::dp(420));
-        field->setHeight(aurore::dp(40));
-        field->setCornerRadius(aurore::dp(16));
-        field->setAlignItems(aurore::AlignItems::CENTER);
-        field->setPaddingLeft(aurore::dp(18));
-
-        NVGcolor well = aurore::Application::getTheme().getColor("aurore/text");
-        well.a        = 0.10f;
-        field->setBackgroundColor(well);
-
-        this->searchLabel = new aurore::Label();
-        this->searchLabel->setFontSize(aurore::dp(19));
-        NVGcolor writing = aurore::Application::getTheme().getColor("aurore/text");
-        writing.a        = 0.75f;
-        this->searchLabel->setTextColor(writing);
-        this->searchLabel->setText("Search…");
-        field->addView(this->searchLabel);
-
-        bar->addView(field);
-
-        bar->registerClickAction([this](aurore::View*)
-            {
-            askText("Search", "Find a title by name. Empty shows everything.", this->search,
-                [this](const std::string& text)
-                {
-                    this->search = text;
-                    rememberSearch(text);
-                    if (this->searchLabel)
-                        this->searchLabel->setText(text.empty() ? "Search…" : text);
-                    this->offset = 0;
-                    this->filter();
-                });
-            return true;
-            });
-
-        return bar;
-    }
-
-    /// The pill a page row sits in: a rounded surface with the buttons on it
-    aurore::Box* makePager()
-    {
-        auto* bar = new aurore::Box(aurore::Axis::ROW);
-        bar->setGrow(0);
-        bar->setAlignItems(aurore::AlignItems::CENTER);
-        bar->setJustifyContent(aurore::JustifyContent::CENTER);
-        // As wide as its buttons, not as wide as the screen
-        bar->setMarginLeft(aurore::dp(8));
-        // Wide around the buttons, but not tall: the covers need the height
-        bar->setPadding(aurore::dp(14), aurore::dp(30), aurore::dp(14), aurore::dp(30));
-
-        // The pill is a shape in its own right: a filled surface with an edge,
-        // the buttons sitting inside it
-        NVGcolor surface = aurore::Application::getTheme().getColor("aurore/highlight/background");
-        surface.a        = 0.72f;
-        bar->setBackgroundColor(surface);
-        bar->setCornerRadius(aurore::dp(24));
-
-        NVGcolor rim = aurore::Application::getTheme().getColor("aurore/text");
-        rim.a        = 0.35f;
-        bar->setBorderColor(rim);
-        return bar;
-    }
-
-    /// ‹ 1 2 3 … › — a window of pages around the one in hand, the arrows
-    /// greyed at the ends, each page a small rounded square inside the pill
-    void buildPager(aurore::Box* bar, int pages, int current)
-    {
-        if (!bar)
-            return;
-
-        bar->clearViews();
-        if (pages <= 1)
-        {
-            bar->setVisibility(aurore::Visibility::GONE);
-            return;
-        }
-        bar->setVisibility(aurore::Visibility::VISIBLE); // frame() hides the wrong one
-
-        const NVGcolor ink     = aurore::Application::getTheme().getColor("aurore/text");
-        const NVGcolor surface = aurore::Application::getTheme().getColor("aurore/highlight/background");
-
-        auto addButton = [this, bar, ink, surface](const std::string& label, int page, bool enabled, bool active)
-        {
-            // A rounded square of its own inside the pill: a plain box with a
-            // label centred on it, so the shape and the colour are ours and
-            // not a theme's button
-            auto* square = new aurore::Box(aurore::Axis::COLUMN);
-            // Square squares: the arrows and the numbers are the same size
-            const float side = aurore::dp(42);
-            square->setWidth(side);
-            square->setHeight(side);
-            square->setMarginLeft(aurore::dp(3));
-            square->setMarginRight(aurore::dp(3));
-            square->setCornerRadius(aurore::dp(10));
-            square->setAlignItems(aurore::AlignItems::CENTER);
-            square->setJustifyContent(aurore::JustifyContent::CENTER);
-            square->setFocusable(enabled);
-
-            // Tiles that read as tiles: a filled surface and an edge, rather
-            // than a shade of the background they sit on
-            NVGcolor slab = active ? aurore::Application::getTheme().getColor("aurore/accent")
-                                   : aurore::Application::getTheme().getColor("aurore/text");
-            slab.a        = active ? 0.95f : (enabled ? 0.22f : 0.10f);
-            square->setBackgroundColor(slab);
-
-            NVGcolor edge = aurore::Application::getTheme().getColor("aurore/text");
-            edge.a        = enabled || active ? 0.35f : 0.15f;
-            square->setBorderColor(edge);
-
-            auto* text = new aurore::Label();
-            text->setText(label);
-            text->setFontSize(aurore::dp(19));
-            NVGcolor writing = ink;
-            writing.a        = enabled || active ? 1.0f : 0.35f;
-            text->setTextColor(writing);
-            square->addView(text);
-
-            if (enabled)
-                square->registerClickAction([this, page](aurore::View*)
-                    {
-                    this->offset = (page - 1) * ROWS_PER_PAGE;
-                    this->rebuild();
-                    return true;
-                    });
-
-            bar->addView(square);
-        };
-
-        addButton("<", current - 1, current > 1, false);
-
-        int first = current - 2;
-        int last  = current + 2;
-        if (first < 1)
-        {
-            last += 1 - first;
-            first = 1;
-        }
-        if (last > pages)
-        {
-            first -= last - pages;
-            last = pages;
-        }
-        first = std::max(1, first);
-
-        for (int page = first; page <= last; page++)
-            addButton(std::to_string(page), page, page != current, page == current);
-
-        addButton(">", current + 1, current < pages, false);
-    }
-
-    /// Covers for the page ahead of the scroll, fetched in the background so
-    /// that scrolling finds them already on the card. The rows on screen are
-    /// taken first, in order, so the page fills from the top.
-    void prefetchCovers(size_t begin, size_t end)
-    {
-        auto alive = this->alive;
-
-        std::vector<std::pair<std::string, std::string>> wanted;
-        for (size_t i = begin; i < end && wanted.size() < 32; i++)
-        {
-            const sources::Item& item = this->all[this->matched[i]];
-            const std::string art     = item.art.empty() ? relay::covers::artFor(item.titleId) : item.art;
-            if (art.empty() || item.titleId.empty() || relay::covers::ready(item.titleId))
-                continue;
-            wanted.push_back({ item.titleId, art });
-        }
-
-        if (wanted.empty())
-            return;
-
-        aurore::async([this, alive, wanted = std::move(wanted)]()
-            {
-            for (const auto& one : wanted)
-            {
-                if (!*alive)
-                    return;
-                std::vector<unsigned char> pixels;
-                relay::covers::load(one.first, one.second, pixels);
-            }
-            });
-    }
-
-    void onLayout() override
-    {
-        aurore::Box::onLayout();
-
-        // A game box is taller than it is wide, so the cells are too: four
-        // across the frame, and each one 1.35 times as tall as it is wide
-        if (!this->grid || this->grid->getFrame().getWidth() <= 1.0f)
-            return;
-
-        const float padding = aurore::dp(20) * 2.0f + aurore::dp(16) * 3.0f;
-        const float column  = (this->grid->getFrame().getWidth() - padding) / 4.0f;
-        const float height  = column * 1.35f + aurore::dp(34);
-        if (column > 1.0f && std::abs(height - this->itemHeight) > 0.5f)
-        {
-            this->itemHeight = height;
-            this->grid->setItemHeight(height);
-            if (auto* snapping = dynamic_cast<SnappingGrid*>(this->grid))
-                snapping->setRowStep(height + aurore::dp(16));
-        }
-    }
-
-    static aurore::View* create(Source source) { return new CatalogView(std::move(source)); }
-
   private:
     static constexpr int ROW_SEARCH  = -2;
-    static constexpr int ROW_RECENT  = -8;
-    static constexpr int ROW_NEXT    = -3;
     static constexpr int ROW_CLEAR   = -4;
-    static constexpr int ROW_PREV    = -5;
     static constexpr int ROW_REFRESH = -6;
     static constexpr int ROW_SIGNIN  = -7;
-    static constexpr int ROWS_PER_PAGE = 120;
+    /// Whole rows of six
+    static constexpr size_t PER_PAGE = 60;
+
+    aurore::Box* makeSearchField()
+    {
+        auto* field = new aurore::Box(aurore::Axis::ROW);
+        field->setAlignItems(aurore::AlignItems::CENTER);
+        field->setWidth(aurore::dp(360));
+        field->setHeight(aurore::dp(48));
+        field->setShrink(0);
+        field->setPadding(0, aurore::dp(20), 0, aurore::dp(18));
+        field->setCornerRadius(aurore::dp(24));
+        field->setHighlightCornerRadius(aurore::dp(24));
+        field->setHideHighlightBackground(true);
+        field->setFocusable(true);
+        field->setThemeColor("backgroundColor", "cadran/surf2");
+
+        auto* glyph = new SearchGlyph();
+        glyph->setMarginRight(aurore::dp(12));
+        field->addView(glyph);
+        this->searchLabel = kit::label("Search", 17, "cadran/text2");
+        this->searchLabel->setSingleLine(true);
+        this->searchLabel->setGrow(1);
+        this->searchLabel->setWidth(0);
+        field->addView(this->searchLabel);
+
+        field->registerClickAction([this](aurore::View*)
+            {
+            this->askSearch();
+            return true; });
+        field->addGestureRecognizer(new aurore::TapGestureRecognizer(field));
+        return field;
+    }
+
+    /// The keyboard, or what was looked for before: a word typed once with a
+    /// stick is a word nobody wants to type twice
+    void askSearch()
+    {
+        const std::vector<std::string> terms = recentSearches();
+        const auto type = [this]()
+        {
+            askText("Search", "A title, or part of one", this->search,
+                [this](const std::string& text) { this->lookFor(text); });
+        };
+        if (terms.empty() && this->search.empty())
+        {
+            type();
+            return;
+        }
+
+        std::vector<::ui::Choice> choices;
+        choices.push_back(::ui::Choice("Type a title", type, "pencil"));
+        if (!this->search.empty())
+            choices.push_back(::ui::Choice("Show everything", [this]() { this->lookFor(""); }, "list"));
+        for (const std::string& term : terms)
+            choices.push_back(::ui::Choice(term, [this, term]() { this->lookFor(term); }, "history", "", "Looked for before"));
+        ::ui::pick_actions("Search", choices);
+    }
+
+    void lookFor(const std::string& text)
+    {
+        this->search = text;
+        rememberSearch(text);
+        this->searchLabel->setText(text.empty() ? "Search" : text);
+        this->searchLabel->setThemeColor("textColor", text.empty() ? "cadran/text2" : "cadran/text");
+        this->page = 0;
+        this->filter();
+    }
+
+    void askSignIn()
+    {
+        signIn(this->source_.url, [this, alive = this->alive](bool ok, const std::string& why, const std::string&)
+            {
+            if (!*alive)
+                return;
+            if (!ok)
+            {
+                notify("Sign-in failed", why.empty() ? "The site did not take it." : why);
+                return;
+            }
+            this->signedIn = true;
+            for (const Source& source : Config::get().sources)
+                if (source.url == this->source_.url)
+                    this->source_ = source;
+            toast("Signed in");
+            this->fetch(this->all.empty()); });
+    }
+
+    size_t pages() const { return std::max<size_t>(1, (this->matched.size() + PER_PAGE - 1) / PER_PAGE); }
+
+    void turn(int by)
+    {
+        const int wanted = static_cast<int>(this->page) + by;
+        if (wanted < 0 || wanted >= static_cast<int>(this->pages()))
+            return;
+        this->page = static_cast<size_t>(wanted);
+        this->rebuild();
+    }
 
     void fetch(bool refresh)
     {
-        auto alive          = this->alive;
         const Source source = this->source_;
         this->status->setText("Reading " + source.name + "…");
 
@@ -1114,461 +773,315 @@ class CatalogView : public aurore::Box
         const bool whole = lowerCase(source.adapter) == "ultranx" || where.find("api.ultranx") != std::string::npos ||
                            (where.size() > 6 && where.substr(where.size() - 6) == "/games");
 
-        aurore::async([this, alive, source, refresh, whole]()
+        aurore::async([this, alive = this->alive, source, refresh, whole]()
             {
             sources::Catalog catalog = whole
                 ? sources::catalogue(source, refresh,
-                      [this, alive](int page, size_t titles)
+                      [this, alive](int, size_t found)
                       {
-                          aurore::sync([this, alive, page, titles]()
+                          aurore::sync([this, alive, found]()
                               {
                               if (*alive)
-                                  this->status->setText("Reading page " + std::to_string(page) + " · " +
-                                                        std::to_string(titles) + " packages so far…");
-                              });
+                                  this->status->setText("Reading… " + count(found, "file", "files") + " so far"); });
                       })
                 : sources::fetch(source);
-
-            // What is worth fetching, taken before the catalogue is handed
-            // over — the fetch itself happens after, so the list shows first
-            std::vector<std::pair<std::string, std::string>> covers;
-            for (const sources::Item& item : catalog.items)
-                if (!item.titleId.empty() && !item.art.empty() && !relay::covers::ready(item.titleId))
-                    covers.push_back({ item.titleId, item.art });
 
             aurore::sync([this, alive, catalog = std::move(catalog)]() mutable
                 {
                 if (!*alive)
                     return; // the screen was left while the catalogue was read
+                this->all   = std::move(catalog.items);
+                this->error = catalog.error;
+                this->page  = 0;
+                this->gather();
+                this->filter(); }); });
+    }
 
-                this->all    = std::move(catalog.items);
-                this->games  = catalog.titles;
-                this->error  = catalog.error;
-                this->adapter = catalog.adapter;
-                this->offset = 0;
-                this->filter();
-                });
-            });
+    /// The files into games, each with its parts in installing order
+    void gather()
+    {
+        this->games.clear();
+        std::map<std::string, size_t> known;
+        for (size_t i = 0; i < this->all.size(); i++)
+        {
+            const sources::Item& item = this->all[i];
+            const uint64_t named      = item.titleId.empty() ? titles::idInName(item.filename)
+                                                             : std::strtoull(item.titleId.c_str(), nullptr, 16);
+            const std::string id      = named == 0 ? "" : titles::hexOf(titles::baseOf(named));
+
+            size_t at = this->games.size();
+            if (const auto found = id.empty() ? known.end() : known.find(id); found != known.end())
+                at = found->second;
+            else
+            {
+                this->games.push_back({ id, recent::nameOfFile(item.title), {} });
+                if (!id.empty())
+                    known[id] = at;
+            }
+            Game& game = this->games[at];
+            if (partOf(item) == titles::Part::Game)
+                game.name = item.titleId.empty() ? recent::nameOfFile(item.title) : item.title;
+            game.parts.push_back(i);
+        }
+        for (Game& game : this->games)
+            std::stable_sort(game.parts.begin(), game.parts.end(), [this](size_t left, size_t right)
+                { return partOf(this->all[left]) < partOf(this->all[right]); });
     }
 
     void filter()
     {
         this->matched.clear();
-        std::string term = lowerCase(this->search);
-        for (size_t i = 0; i < this->all.size(); i++)
-        {
-            if (term.empty() || lowerCase(this->all[i].title).find(term) != std::string::npos)
+        const std::string term = lowerCase(this->search);
+        for (size_t i = 0; i < this->games.size(); i++)
+            if (term.empty() || lowerCase(this->games[i].name).find(term) != std::string::npos)
                 this->matched.push_back(i);
-        }
-        if (this->offset >= this->matched.size())
-            this->offset = 0;
         this->rebuild();
-    }
-
-    /// Y on the cover the stick is on: the three things worth doing with a
-    /// package without leaving the grid
-    void optionsOnFocused()
-    {
-        aurore::View* focus = aurore::Application::getCurrentFocus();
-        while (focus && !dynamic_cast<CoverCell*>(focus))
-            focus = focus->getParent();
-
-        auto* cell = dynamic_cast<CoverCell*>(focus);
-        if (!cell || cell->getIndex() >= this->all.size())
-            return;
-
-        const sources::Item item = this->all[cell->getIndex()];
-        const bool kept          = relay::backlog::contains(item.url);
-
-        std::vector<::ui::Choice> choices;
-        choices.push_back(::ui::Choice("Install now", [item]() { download(item.url, item.filename, item.size); },
-            "download", item.size > 0 ? files::human(item.size) : ""));
-        choices.push_back(
-            ::ui::Choice("What is inside", [item]() { inspectRemote(item.url); }, "search", "The package's index"));
-        choices.push_back(::ui::Choice(kept ? "Take off the backlog" : "Keep for later",
-            [item, kept]()
-            {
-                if (kept)
-                {
-                    relay::backlog::remove(item.url);
-                    toast("Taken off the backlog");
-                    return;
-                }
-                relay::backlog::Item entry;
-                entry.title    = item.title;
-                entry.url      = item.url;
-                entry.filename = item.filename;
-                entry.size     = item.size;
-                relay::backlog::add(entry);
-                toast("Kept in the backlog");
-            },
-            kept ? "trash" : "save", kept ? "It is waiting there now" : "It waits on the Install tab"));
-
-        ::ui::pick_actions(item.title, choices, "What to do with it");
     }
 
     void rebuild()
     {
+        this->page         = std::min(this->page, this->pages() - 1);
+        const size_t begin = this->page * PER_PAGE;
+        const size_t end   = std::min(begin + PER_PAGE, this->matched.size());
+
+        const std::string found = count(this->matched.size(), "title", "titles");
+        this->status->setText(this->search.empty() ? found + ", A to Z" : found + " for “" + this->search + "”");
+        this->pageLabel->setText(std::to_string(this->page + 1) + " of " + std::to_string(this->pages()));
+        this->pager->setVisibility(this->pages() > 1 ? aurore::Visibility::VISIBLE : aurore::Visibility::GONE);
+
+        const bool account = this->source_.url.find("ultranx") != std::string::npos &&
+                             this->source_.headers.empty() && !this->signedIn;
+        this->signInPill->setVisibility(account ? aurore::Visibility::VISIBLE : aurore::Visibility::GONE);
+
+        this->shelf->games.clear();
+        bool pictures = false;
+        for (size_t i = begin; i < end; i++)
+        {
+            const Game& game = this->games[this->matched[i]];
+            pictures |= !this->all[game.parts.front()].art.empty() || !covers::artFor(game.id).empty();
+            this->shelf->games.push_back(game);
+        }
+
+        // Where the focus was goes away with the view that is put away
+        const bool wasInside = holdsFocus(this->grid) || holdsFocus(this->list);
         this->source.clear();
+        if (pictures)
+            this->grid->reloadData();
+        else
+            this->fillRows(begin, end);
+        this->grid->setVisibility(pictures ? aurore::Visibility::VISIBLE : aurore::Visibility::GONE);
+        this->list->setVisibility(pictures ? aurore::Visibility::GONE : aurore::Visibility::VISIBLE);
+        this->list->reloadData();
+        if (wasInside || !this->opened)
+            aurore::Application::giveFocus(pictures ? static_cast<aurore::View*>(this->grid) : this->list);
+        this->opened = this->opened || !this->all.empty();
+    }
 
-        const int pages = this->matched.empty() ? 1
-                                                : static_cast<int>((this->matched.size() + ROWS_PER_PAGE - 1) /
-                                                                   ROWS_PER_PAGE);
-        const int page  = this->offset / ROWS_PER_PAGE + 1;
+    static bool holdsFocus(aurore::View* view)
+    {
+        for (aurore::View* at = aurore::Application::getCurrentFocus(); at; at = at->hasParent() ? at->getParent() : nullptr)
+            if (at == view)
+                return true;
+        return false;
+    }
 
-        std::string header = this->games > 0
-                                 ? count(static_cast<size_t>(this->games), "game", "games") + " · " +
-                                       count(this->matched.size(), "package", "packages")
-                                 : count(this->matched.size(), "package", "packages");
-        if (pages > 1)
-            header += "  ·  page " + std::to_string(page) + " of " + std::to_string(pages);
+    void addAction(int section, const std::string& title, const std::string& detail, const std::string& glyph, int payload)
+    {
+        Row row;
+        row.title   = title;
+        row.detail  = detail;
+        row.glyph   = glyph;
+        row.payload = payload;
+        row.opens   = true;
+        this->source.add(section, row);
+    }
 
-        this->buildPager(this->pagerBottom, pages, page);
-        this->registerPageKeys(pages, page);
-        if (!this->adapter.empty())
-            header += "  ·  " + this->adapter;
-        if (!this->search.empty())
-            header += "  ·  \"" + this->search + "\"";
-
-        int section = this->source.addSection(header);
-
-        // The site's own refusal, read once: both the row that explains a
-        // catalogue that would not open and the sign-in row use it
-        const bool refused = this->error.find("401") != std::string::npos ||
-                             this->error.find("403") != std::string::npos;
-
-        // A catalogue you cannot download from is only half of it: say so at
-        // the top, where it is seen — and when the site refused the console
-        // itself with a 401, say what it wanted
-        const bool needsSignIn = this->source_.url.find("ultranx") != std::string::npos &&
-                                 this->source_.headers.empty() && (!this->signedIn || refused);
-        if (needsSignIn)
-        {
-            Row sign;
-            sign.title = refused ? "Sign in to this catalogue…" : "Sign in to download…";
-
-            const std::string problem = relay::console::deviceHeaderProblem(this->source_.url);
-            sign.detail = refused && !problem.empty() ? "This console cannot identify itself: " + problem
-                                                      : "Listings and downloads belong to your account";
-            sign.payload = ROW_SIGNIN;
-            sign.opens   = true;
-            this->source.add(section, sign);
-        }
-
-        // Search first: it is what a list this long is for
-        Row search;
-        search.title   = this->search.empty() ? "Search…" : "Search again…";
-        search.detail  = this->search.empty() ? "Find a title by name" : "Looking for: " + this->search;
-        search.payload = ROW_SEARCH;
-        search.opens   = true;
-        this->source.add(section, search);
-
-        if (this->search.empty())
-        {
-            const std::vector<std::string> terms = recentSearches();
-            for (size_t i = 0; i < terms.size(); i++)
-            {
-                Row again;
-                again.title   = terms[i];
-                again.detail  = i == 0 ? "The last thing looked for" : "Looked for before";
-                again.payload = ROW_RECENT * 1000 - static_cast<int>(i);
-                again.opens   = true;
-                this->source.add(section, again);
-            }
-        }
-
-        if (!this->search.empty())
-        {
-            Row clear;
-            clear.title   = "Show everything";
-            clear.detail  = count(this->all.size(), "package", "packages") + " in the catalogue";
-            clear.payload = ROW_CLEAR;
-            clear.opens   = true;
-            this->source.add(section, clear);
-        }
-
-        if (page > 1)
-        {
-            Row previous;
-            previous.title   = "Previous page";
-            previous.payload = ROW_PREV;
-            previous.opens   = true;
-            this->source.add(section, previous);
-        }
-
+    void fillRows(size_t begin, size_t end)
+    {
+        const int section = this->source.addSection("");
         if (this->matched.empty())
         {
-            Row row;
+            const bool refused = this->error.find("401") != std::string::npos || this->error.find("403") != std::string::npos;
+            const bool dbiOnly = http::host(this->source_.url).find("dbi.ultranx") != std::string::npos;
 
-            // dbi.ultranx.ru answers nothing but a console DBI itself has
-            // paired, with any header sent to it. Quoting its 401 says
-            // nothing a person can act on, so it is said in our own words
-            const bool dbiHost = relay::http::host(this->source_.url).find("dbi.ultranx") != std::string::npos;
-            if (dbiHost && refused)
+            Row note;
+            note.note = true;
+            if (!this->search.empty())
             {
-                row.title  = "This catalogue only opens in DBI";
-                row.detail = "Pair the console in DBI — its server browser, notUltraNX, then pair/ — and come "
-                             "back to Sources › Reload DBI's servers. The notUltraNX catalogue above lists the "
-                             "same games without pairing.";
+                note.glyph  = "info";
+                note.title  = "Nothing called “" + this->search + "”";
+                note.detail = "Try fewer letters, or another spelling.";
+            }
+            else if (refused && dbiOnly)
+            {
+                note.glyph  = "lock";
+                note.title  = "This catalogue only opens in DBI";
+                note.detail = "The notUltraNX catalogue in Sources lists the same games and opens here.";
+            }
+            else if (refused)
+            {
+                const std::string problem = console::deviceHeaderProblem(this->source_.url);
+                note.glyph  = "lock";
+                note.title  = "This catalogue wants you signed in";
+                note.detail = problem.empty() ? "Use the account you have on the site." : "It could not tell which console this is: " + problem + ".";
             }
             else
             {
-                row.title = !this->error.empty() ? this->error
-                                                 : (this->search.empty() ? "The catalogue is empty" : "Nothing matches");
+                note.glyph  = "alert";
+                note.title  = this->error.empty() ? "This catalogue is empty" : "This catalogue could not be read";
+                note.detail = this->error.empty() ? "The server answered, but listed nothing to install." : this->error;
             }
+            this->source.add(section, note);
 
-            row.payload = -1;
-            this->source.add(section, row);
-        }
-
-        const size_t begin = static_cast<size_t>(this->offset);
-        const size_t end   = std::min(begin + ROWS_PER_PAGE, this->matched.size());
-
-        // A source that brings covers is shown as covers: the page, four wide.
-        // One without them keeps the rows, which say more about a package.
-        bool anyArt = false;
-        for (size_t i = begin; i < end && !anyArt; i++)
-        {
-            const sources::Item& item = this->all[this->matched[i]];
-            anyArt = !item.art.empty() || !relay::covers::artFor(item.titleId).empty();
-        }
-
-        // What is looked for is listed rather than shown as covers: a result
-        // is a package, and its name, size and version are beside its cover
-        const bool coversBeside = anyArt;
-        if (!this->search.empty())
-            anyArt = false;
-
-        if (this->grid)
-        {
-            if (anyArt)
+            const int next = this->source.addSection("What you can do");
+            if (!this->search.empty())
             {
-                this->coverData->indices.assign(this->matched.begin() + static_cast<long>(begin),
-                    this->matched.begin() + static_cast<long>(end));
-                this->grid->reloadData();
-                this->prefetchCovers(begin, end);
+                this->addAction(next, "Search again", "", "pencil", ROW_SEARCH);
+                this->addAction(next, "Show everything", count(this->games.size(), "title", "titles"), "list", ROW_CLEAR);
+                return;
             }
-            this->grid->setVisibility(anyArt ? aurore::Visibility::VISIBLE : aurore::Visibility::GONE);
-            this->list->setVisibility(anyArt ? aurore::Visibility::GONE : aurore::Visibility::VISIBLE);
+            if (refused && !dbiOnly)
+                this->addAction(next, "Sign in", "Listings and downloads belong to your account", "user", ROW_SIGNIN);
+            this->addAction(next, "Try again", "Ask the server once more", "refresh", ROW_REFRESH);
+            return;
         }
+
         for (size_t i = begin; i < end; i++)
         {
-            const sources::Item& item = this->all[this->matched[i]];
+            const Game& game = this->games[this->matched[i]];
+            uint64_t size    = 0;
+            for (size_t part : game.parts)
+                size += this->all[part].size;
+
             Row row;
-            row.title = item.title;
-
-            // An update's title carries its game's name, so the pair reads as
-            // two lines of one name rather than repeating the file
-            std::string stem  = item.title;
-            const std::string suffix = " \u2014 update";
-            if (stem.size() > suffix.size() && stem.compare(stem.size() - suffix.size(), suffix.size(), suffix) == 0)
-                stem.resize(stem.size() - suffix.size());
-            stem = stem.substr(0, std::min<size_t>(16, stem.size()));
-            if (item.title != item.filename && item.filename.find(stem) == std::string::npos)
-                row.detail = item.filename;
-
-            row.badge   = item.size > 0 ? files::human(item.size) : (item.version.empty() ? "" : "v" + item.version);
+            row.title   = game.name;
+            row.detail  = game.parts.size() > 1 ? count(game.parts.size(), "file", "files")
+                                                : this->all[game.parts.front()].filename;
+            row.badge   = size > 0 ? files::human(size) : this->all[game.parts.front()].version;
+            row.thumb   = game.id;
+            row.glyph   = "file";
             row.payload = static_cast<int>(this->matched[i]);
-
-            // A cover at the head of the line, when the card has one: the
-            // results bring them out, the way the home menu does
-            if (coversBeside && !item.titleId.empty())
-                row.thumb = item.titleId;
             row.opens   = true;
             this->source.add(section, row);
         }
-
-        if (end < this->matched.size())
-        {
-            Row more;
-            more.title   = "Next page";
-            more.detail  = "Another " + std::to_string(ROWS_PER_PAGE);
-            more.payload = ROW_NEXT;
-            more.opens   = true;
-            this->source.add(section, more);
-        }
-
-        Row refresh;
-        refresh.title   = "Read the catalogue again";
-        refresh.detail  = "It is kept on the card for a day";
-        refresh.payload = ROW_REFRESH;
-        refresh.opens   = true;
-        this->source.add(section, refresh);
-
-        this->status->setText(this->source_.name + "   ·   " + count(this->matched.size(), "package", "packages") +
-                              (this->search.empty() ? "" : "   ·   matching") + "   ·   A to Z");
-        this->list->reloadData();
     }
 
     void choose(const Row& row)
     {
-        if (row.payload == ROW_SEARCH)
+        switch (row.payload)
         {
-            askText("Search", "A title, or part of one", this->search, [this](const std::string& text)
-                {
-                    this->search = text;
-                    this->offset = 0;
-                    this->filter(); });
-            return;
-        }
-        if (row.payload == ROW_CLEAR)
-        {
-            this->search.clear();
-            this->offset = 0;
-            this->filter();
-            return;
-        }
-        if (row.payload == ROW_NEXT)
-        {
-            this->offset = std::min(this->offset + ROWS_PER_PAGE, static_cast<int>(this->matched.size()));
-            this->rebuild();
-            return;
-        }
-        if (row.payload == ROW_PREV)
-        {
-            this->offset = this->offset > ROWS_PER_PAGE ? this->offset - ROWS_PER_PAGE : 0;
-            this->rebuild();
-            return;
-        }
-        if (row.payload == ROW_SIGNIN)
-        {
-            signIn(this->source_.url, [this](bool ok, const std::string& why, const std::string&)
-                {
-                    if (!ok)
-                    {
-                        notify("Sign-in failed", why.empty() ? "The site did not take it." : why);
-                        return;
-                    }
-                    this->signedIn = true;
-                    this->rebuild();
-                });
-            return;
-        }
-        if (row.payload == ROW_REFRESH)
-        {
-            this->fetch(true);
-            return;
-        }
-        if (row.payload / 1000 == ROW_RECENT)
-        {
-            const std::vector<std::string> terms = recentSearches();
-            const int index                      = -(row.payload % 1000);
-            if (index < 0 || static_cast<size_t>(index) >= terms.size())
+            case ROW_SEARCH:
+                this->askSearch();
                 return;
-
-            this->search = terms[static_cast<size_t>(index)];
-            rememberSearch(this->search);
-            if (this->searchLabel)
-                this->searchLabel->setText(this->search);
-            this->offset = 0;
-            this->filter();
-            return;
+            case ROW_CLEAR:
+                this->lookFor("");
+                return;
+            case ROW_REFRESH:
+                this->fetch(true);
+                return;
+            case ROW_SIGNIN:
+                this->askSignIn();
+                return;
+            default:
+                if (row.payload >= 0 && static_cast<size_t>(row.payload) < this->games.size())
+                    this->open(this->games[static_cast<size_t>(row.payload)]);
         }
-        if (row.payload < 0 || static_cast<size_t>(row.payload) >= this->all.size())
-            return;
+    }
 
-        const sources::Item item = this->all[static_cast<size_t>(row.payload)];
-        std::string detail       = item.size > 0 ? files::human(item.size) : "";
-        if (!item.version.empty())
-            detail += (detail.empty() ? "" : "   ·   ") + ("v" + item.version);
-
-        // Everything the catalogue holds for this game: the base, its update,
-        // and each extra. One action installs the lot in the order an install
-        // needs — base, then update, then add-ons
-        std::vector<sources::Item> set;
-        if (!item.titleId.empty())
+    /// Everything that can be done with a game, in one sheet: what most
+    /// people want first, the parts on their own under it
+    void open(const Game& game)
+    {
+        std::vector<sources::Item> parts;
+        uint64_t size  = 0;
+        size_t addOns  = 0;
+        size_t updates = 0;
+        for (size_t part : game.parts)
         {
-            for (const sources::Item& other : this->all)
+            parts.push_back(this->all[part]);
+            size += parts.back().size;
+            updates += partOf(parts.back()) == titles::Part::Update;
+            addOns += partOf(parts.back()) == titles::Part::AddOn;
+        }
+        const sources::Item first = parts.front();
+        const auto sizeOf = [](uint64_t bytes) { return bytes > 0 ? files::human(bytes) : std::string(); };
+        const auto fetchOne = [](const sources::Item& item)
+        { return [item]() { download(item.url, item.filename, item.size); }; };
+
+        std::vector<::ui::Choice> choices;
+        if (parts.size() > 1)
+        {
+            choices.push_back(::ui::Choice("Install everything",
+                [parts, name = game.name]() { installSet(name, parts); }, "download", sizeOf(size)));
+            choices.push_back(::ui::Choice(partOf(first) == titles::Part::Game ? "Just the game" : first.title,
+                fetchOne(first), "gamepad", sizeOf(first.size)));
+            size_t number = 0;
+            for (size_t i = 1; i < parts.size() && i < 24; i++)
             {
-                if (other.titleId != item.titleId)
-                    continue;
-                const bool update = other.title.find("update") != std::string::npos ||
-                                    other.filename.find("update") != std::string::npos;
-                const bool extra = other.title.find("DLC") != std::string::npos ||
-                                   other.filename.find("DLC") != std::string::npos;
-                if (!update && !extra)
-                    set.insert(set.begin(), other); // the base goes first
-                else
-                    set.push_back(other);
+                const bool update = partOf(parts[i]) == titles::Part::Update;
+                std::string name  = update ? "Just the update" : addOnName(parts[i].filename);
+                if (name.empty())
+                    name = "Add-on " + std::to_string(number + 1);
+                number += !update;
+                choices.push_back(::ui::Choice(name, fetchOne(parts[i]), update ? "bolt" : "plus",
+                    sizeOf(parts[i].size), update ? "" : "Add-ons"));
             }
         }
+        else
+            choices.push_back(::ui::Choice("Install", fetchOne(first), "download", sizeOf(first.size)));
 
-        auto* dialog = new aurore::Dialog(item.title + "\n\n" + detail);
-        dialog->addButton("Inside", [item]() { inspectRemote(item.url); });
-        dialog->addButton("Download", [item]() { download(item.url, item.filename, item.size); });
+        choices.push_back(::ui::Choice("Look inside", [first]() { inspectRemote(first.url); }, "eye", "", "More"));
+        const bool kept = backlog::contains(first.url);
+        choices.push_back(::ui::Choice(kept ? "Take off the later list" : "Keep for later", [first, kept]()
+            {
+            if (kept)
+                backlog::remove(first.url);
+            else
+                backlog::add({ first.title, first.url, first.filename, first.size });
+            toast(kept ? "Taken off the later list" : "Kept. It is waiting on the Install tab"); },
+            kept ? "trash" : "tag", "", "More"));
 
-        if (set.size() > 1)
-            dialog->addButton("Install all", [set]()
-                {
-                    auto* working = ui::working("Installing the set");
-                    aurore::async([set, working]()
-                        {
-                        int done = 0, failed = 0;
-                        std::string trail;
+        std::string about = updates > 0 ? "Comes with an update" : "";
+        if (addOns > 0)
+            about += (about.empty() ? "Comes with " : " and ") + count(addOns, "add-on", "add-ons");
+        ::ui::pick_actions(game.name, choices, about);
+    }
 
-                        for (const sources::Item& part : set)
-                        {
-                            aurore::sync([working, part]()
-                                { working->setText("Installing " + part.title); });
-
-                            install::Installed made = install::installFromUrl(part.url, {},
-                                [working](const std::string& line)
-                                {
-                                    aurore::sync([working, line]()
-                                        { working->setText(line); });
-                                },
-                                true, {});
-
-                            trail += part.title + ": " + (made.ok ? "ok" : made.error) + "\n";
-                            if (made.ok)
-                                done++;
-                            else
-                                failed++;
-                        }
-
-                        files::writeFile(paths::join(paths::logsDir(), "set.txt"), trail);
-
-                        aurore::sync([working, done, failed, trail]()
-                            {
-                            working->close();
-                            notify(std::to_string(done) + " part(s) installed",
-                                failed ? std::to_string(failed) + " did not go in:\n\n" + trail : trail);
-                            });
-                        });
-                });
-
-        dialog->open();
-
+    /// "Cuphead [DLC The Delicious Last Course][0100…].nsz" is what is
+    /// between the brackets, after DLC
+    static std::string addOnName(const std::string& file)
+    {
+        const size_t open  = file.find("[DLC ");
+        const size_t close = open == std::string::npos ? open : file.find(']', open);
+        return close == std::string::npos ? std::string() : file.substr(open + 5, close - open - 5);
     }
 
     Source source_;
     ListSource source;
-    int games = 0;
-    CoverSource* coverData  = nullptr;
-    aurore::RecyclingGrid* grid = nullptr;
-    bool atEnd          = false;
-    bool pageKeysDone   = false;
-    aurore::Box* searchField = nullptr;
+    RowList* list              = nullptr;
+    CoverGrid* grid            = nullptr;
+    GameShelf* shelf           = nullptr;
+    aurore::Label* status      = nullptr;
     aurore::Label* searchLabel = nullptr;
-    aurore::Box* pagerBottom = nullptr;
-    float itemHeight = 0.0f;
-    std::shared_ptr<bool> alive = std::make_shared<bool>(true);
-    aurore::RecyclerFrame* list = nullptr;
-    aurore::Label* status       = nullptr;
+    aurore::Label* pageLabel   = nullptr;
+    aurore::Box* pager         = nullptr;
+    Pill* signInPill           = nullptr;
     std::vector<sources::Item> all;
+    std::vector<Game> games;
     std::vector<size_t> matched;
     std::string search;
     std::string error;
-    std::string adapter;
-    int offset    = 0;
+    size_t page   = 0;
     bool signedIn = false;
+    bool opened   = false;
+    std::shared_ptr<bool> alive = std::make_shared<bool>(true);
 };
 
 } // namespace
 
 aurore::View* catalogScreen(const Source& source)
 {
-    return CatalogView::create(source);
+    return new CatalogView(source);
 }
 
 } // namespace relay::ui

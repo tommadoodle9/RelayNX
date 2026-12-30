@@ -19,6 +19,8 @@ class InstallTab : public Page
     InstallTab();
     static aurore::View* create() { return new InstallTab(); }
 
+    void willAppear(bool resetState = false) override;
+
   private:
     void reload();
     void choose(const Row& row);
@@ -31,18 +33,16 @@ class InstallTab : public Page
     void installHere();
     /// What a package's page says about it, and what can be done with it
     void openTitle(size_t index);
-    /// The last few installs, as a strip under the heading
-    void showRecent();
     /// `onDone` hears that the last package went in, for a page that was
     /// only there to offer it
     void runInstall(const std::vector<std::string>& targets, bool notify,
         std::function<void()> onDone = {});
 
     ListSource source;
-    aurore::RecyclerFrame* list = nullptr;
-    aurore::Label* status       = nullptr;
-    aurore::View* empty          = nullptr;
-    aurore::Box* recent          = nullptr;
+    RowList* list      = nullptr;
+    PageHeader* header = nullptr;
+    Pill* all          = nullptr;
+    bool seen          = false;
     std::vector<package::Package> packages;
 };
 
