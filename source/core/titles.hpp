@@ -27,6 +27,24 @@ struct Title
     std::string hex() const;
 };
 
+/// "0100ABCD12340000", as the console writes an id and the card names files.
+std::string hexOf(uint64_t id);
+
+/// The three things that can be filed under a game: a game's own id ends in
+/// 0000 (or 2000, 4000…), its update is that plus 0x800, and its add-ons are
+/// numbered from 0x1000 above it.
+enum class Part
+{
+    Game,
+    Update,
+    AddOn,
+};
+Part partOf(uint64_t id);
+/// The game an id belongs to, whichever part of it the id is.
+uint64_t baseOf(uint64_t id);
+/// The title id a package's name carries in brackets, 0 when it has none.
+uint64_t idInName(const std::string& file);
+
 /// Every application on the console, by name. Blocking: run it off the frame.
 std::vector<Title> applications();
 

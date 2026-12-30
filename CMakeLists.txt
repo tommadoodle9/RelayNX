@@ -50,6 +50,7 @@ set(RELAY_SRC
         source/core/sources.cpp
         source/core/titles.cpp
         source/ui/cells.cpp
+        source/ui/rows.cpp
         source/ui/activity/main_activity.cpp
         source/ui/tab/install_tab.cpp
         source/ui/tab/library_tab.cpp
@@ -129,7 +130,11 @@ if (PLATFORM_DESKTOP AND AURORE_BUILD_TESTS)
     add_executable(relaynx-preview tools/preview.cpp ${RELAY_PREVIEW_SRC})
     target_include_directories(relaynx-preview PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/source)
     target_link_libraries(relaynx-preview PRIVATE aurore Aurore::test relay_curl ${ZSTD_LIBRARY} ${WEBP_LIBRARY})
-    target_compile_definitions(relaynx-preview PRIVATE RELAY_PREVIEW)
+    target_compile_definitions(relaynx-preview PRIVATE RELAY_PREVIEW
+            RELAYNX_VERSION="${VERSION_MAJOR}.${VERSION_MINOR}.${VERSION_ALTER}")
+    if (WIN32)
+        target_include_directories(relaynx-preview PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tools/desk/windows)
+    endif ()
 endif ()
 
 # An install, and a download that is interrupted and continued, against a
@@ -157,5 +162,7 @@ if (PLATFORM_DESKTOP AND AURORE_BUILD_TESTS)
             ${CMAKE_CURRENT_SOURCE_DIR}/source
             ${CMAKE_CURRENT_SOURCE_DIR}/tools/harness/fake-libnx)
     target_link_libraries(relaynx-harness PRIVATE aurore Aurore::test relay_curl ${ZSTD_LIBRARY} ${WEBP_LIBRARY})
+    target_compile_definitions(relaynx-harness PRIVATE
+            RELAYNX_VERSION="${VERSION_MAJOR}.${VERSION_MINOR}.${VERSION_ALTER}")
     set_target_properties(relaynx-harness PROPERTIES CXX_STANDARD 23 CXX_STANDARD_REQUIRED ON)
 endif ()

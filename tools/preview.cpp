@@ -13,6 +13,7 @@
 #include "ui/activity/main_activity.hpp"
 #include "core/http.hpp"
 #include "core/install.hpp"
+#include "core/job.hpp"
 #include "core/covers.hpp"
 #include "core/keys.hpp"
 #include "core/ncz.hpp"
@@ -55,6 +56,139 @@ void openTab(aurore::test::Harness& harness, const std::string& label)
     if (aurore::View* tab = harness.findText(label))
         harness.tapView(tab);
     harness.settle();
+    // After a touch, the first press only brings the focus ring back
+    harness.tap(aurore::BUTTON_LEFT);
+}
+
+/// Presses a direction, with a few frames between presses as a thumb has
+void walk(aurore::test::Harness& harness, aurore::ControllerButton button, int times)
+{
+    for (int i = 0; i < times; i++)
+        harness.tap(button);
+}
+
+/// Work on other threads (a catalogue read, covers decoded) takes wall time,
+/// which the simulated clock does not wait for
+void breathe(aurore::test::Harness& harness, int rounds = 20)
+{
+    for (int i = 0; i < rounds; i++)
+    {
+        harness.settle();
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    }
+    harness.settle();
+}
+
+/// RELAY_PREVIEW_TOUR=1: every screen, reached with the pad as a person would,
+/// with where the focus is said beside each picture
+int tour(aurore::test::Harness& harness, const std::string& folder)
+{
+    const auto shot = [&](const std::string& name)
+    {
+        aurore::View* focus = aurore::Application::getCurrentFocus();
+        std::printf("%-22s focus=%s \"%s\"\n", name.c_str(), focus ? focus->describe().c_str() : "none",
+            harness.focusText().c_str());
+        save(harness, folder, name);
+    };
+
+    breathe(harness);
+    shot("01-install-rail");
+    harness.tap(aurore::BUTTON_RIGHT);
+    shot("02-install");
+    walk(harness, aurore::BUTTON_DOWN, 1);
+    if (aurore::View* row = harness.findText("Stardew Valley"))
+    {
+        harness.tapView(row);
+        breathe(harness);
+        shot("03-package");
+        harness.tap(aurore::BUTTON_B);
+    }
+
+    openTab(harness, "Library");
+    breathe(harness);
+    harness.tap(aurore::BUTTON_RIGHT);
+    shot("04-library");
+    walk(harness, aurore::BUTTON_DOWN, 5);
+    shot("05-library-down");
+    walk(harness, aurore::BUTTON_UP, 9);
+    shot("06-library-up");
+    harness.tap(aurore::BUTTON_X);
+    breathe(harness, 5);
+    shot("07-library-rows");
+    harness.tap(aurore::BUTTON_X);
+
+    for (const char* tab : { "Files", "Saves", "Console" })
+    {
+        openTab(harness, tab);
+        breathe(harness, 5);
+        shot(std::string("08-") + tab);
+    }
+
+    openTab(harness, "Files");
+    harness.tap(aurore::BUTTON_RIGHT);
+    harness.tap(aurore::BUTTON_A);
+    shot("08-Files-inside");
+    harness.tap(aurore::BUTTON_B);
+    shot("08-Files-back");
+    harness.tap(aurore::BUTTON_B);
+    shot("08-Files-rail");
+    harness.tap(aurore::BUTTON_B);
+    shot("08-exit");
+    harness.tap(aurore::BUTTON_B);
+
+    openTab(harness, "Sources");
+    breathe(harness, 5);
+    harness.tap(aurore::BUTTON_RIGHT);
+    shot("09-sources");
+    walk(harness, aurore::BUTTON_DOWN, 9);
+    shot("10-sources-down");
+    walk(harness, aurore::BUTTON_UP, 12);
+    shot("11-sources-up");
+
+    if (aurore::View* row = harness.findText("notUltraNX catalogue"))
+    {
+        harness.tapView(row);
+        breathe(harness, 60);
+        harness.tap(aurore::BUTTON_LEFT);
+        shot("12-catalogue");
+        walk(harness, aurore::BUTTON_DOWN, 4);
+        breathe(harness);
+        shot("13-catalogue-down");
+        walk(harness, aurore::BUTTON_UP, 8);
+        shot("14-catalogue-up");
+        walk(harness, aurore::BUTTON_DOWN, 1);
+        harness.tap(aurore::BUTTON_A);
+        breathe(harness, 5);
+        shot("15-catalogue-options");
+        harness.tap(aurore::BUTTON_B);
+        harness.tap(aurore::BUTTON_X);
+        breathe(harness, 5);
+        shot("16-catalogue-search");
+        harness.tap(aurore::BUTTON_B);
+        harness.tap(aurore::BUTTON_B);
+    }
+
+    {
+        auto* dialog = new relay::ui::ProgressDialog("Stardew Valley");
+        dialog->setStage("Installing as it arrives", 0.0f, 1.0f);
+        dialog->open();
+        relay::job::started("Stardew Valley");
+        relay::job::staged("Installing as it arrives");
+        relay::job::progress(0.46f, 7.4 * 1024 * 1024);
+        for (int i = 0; i < 30; i++)
+        {
+            dialog->setTransfer((40ull + i) << 22, 640ull << 20, (6.0 + 2.0 * std::sin(i * 0.5)) * 1024 * 1024);
+            dialog->setDetail("276 MB of 640 MB");
+            std::this_thread::sleep_for(std::chrono::milliseconds(1005));
+        }
+        harness.settle();
+        shot("17-progress");
+        dialog->close();
+        breathe(harness, 3);
+        shot("18-job-card");
+        relay::job::finished();
+    }
+    return 0;
 }
 
 } // namespace
@@ -126,7 +260,6 @@ int main(int argc, char** argv)
 
     relay::paths::ensureDirs();
     relay::Config::get().load();
-    relay::ui::registerCells();
     relay::ui::registerViews();
 
     aurore::test::Options options;
@@ -411,6 +544,15 @@ int main(int argc, char** argv)
     }
 
     aurore::test::Harness harness(options);
+    relay::ui::dressShell();
+    if (std::getenv("RELAY_PREVIEW_TOUR"))
+    {
+        harness.push(new relay::ui::MainActivity(true), aurore::TransitionAnimation::NONE);
+        harness.advance(500);
+        save(harness, folder, "00-splash");
+        harness.advance(1500);
+        return tour(harness, folder);
+    }
     harness.push(new relay::ui::MainActivity(), aurore::TransitionAnimation::NONE);
     if (!harness.settle(8000.0))
         std::fprintf(stderr, "the main screen did not settle: it may still be reading the card\n");

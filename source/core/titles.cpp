@@ -8,6 +8,8 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
+#include <sstream>
 
 #include <aurore/core/logger.hpp>
 
@@ -98,11 +100,39 @@ bool controlData(uint64_t id, NsApplicationControlData* data, uint64_t* size)
 
 } // namespace
 
-std::string Title::hex() const
+std::string hexOf(uint64_t id)
 {
     char buffer[20];
-    std::snprintf(buffer, sizeof(buffer), "%016llX", static_cast<unsigned long long>(this->id));
+    std::snprintf(buffer, sizeof(buffer), "%016llX", static_cast<unsigned long long>(id));
     return buffer;
+}
+
+std::string Title::hex() const
+{
+    return hexOf(this->id);
+}
+
+Part partOf(uint64_t id)
+{
+    const uint64_t low = id & 0x1FFF;
+    return low == 0 ? Part::Game : low == 0x800 ? Part::Update : Part::AddOn;
+}
+
+uint64_t baseOf(uint64_t id)
+{
+    return id & ~static_cast<uint64_t>(0x1FFF);
+}
+
+uint64_t idInName(const std::string& file)
+{
+    for (size_t open = file.find('['); open != std::string::npos; open = file.find('[', open + 1))
+    {
+        const std::string inside = file.substr(open + 1, 16);
+        if (inside.size() == 16 && open + 17 < file.size() && file[open + 17] == ']' &&
+            inside.find_first_not_of("0123456789abcdefABCDEF") == std::string::npos)
+            return std::strtoull(inside.c_str(), nullptr, 16);
+    }
+    return 0;
 }
 
 std::vector<Title> applications()
@@ -164,6 +194,30 @@ std::vector<Title> applications()
     }
     aurore::Logger::info("{} applications found", static_cast<int>(titles.size()));
 
+#else
+    // The desk has no console to ask: a list kept beside the app stands in for
+    // one, a title a line (id, name, author, version, size), so the library
+    // can be looked at with games in it
+    std::string text;
+    files::readFile(paths::join(paths::cacheDir(), "titles.tsv"), text);
+    std::istringstream lines(text);
+    for (std::string line; std::getline(lines, line);)
+    {
+        std::istringstream fields(line);
+        std::string id, size;
+        Title title;
+        std::getline(fields, id, '\t');
+        std::getline(fields, title.name, '\t');
+        std::getline(fields, title.author, '\t');
+        std::getline(fields, title.version, '\t');
+        std::getline(fields, size, '\t');
+        title.id = std::strtoull(id.c_str(), nullptr, 16);
+        title.size = std::strtoull(size.c_str(), nullptr, 10);
+        if (title.id == 0 || title.name.empty())
+            continue;
+        title.iconPath = cacheIcon(title.id);
+        titles.push_back(std::move(title));
+    }
 #endif
 
     std::sort(titles.begin(), titles.end(),
