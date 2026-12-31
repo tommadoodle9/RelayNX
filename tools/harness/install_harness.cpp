@@ -29,6 +29,9 @@
 //   RELAY_PREVIEW_REFILE="<dir>"                 fill in the records that leave an
 //                                                installed update out
 //
+//   RELAY_PREVIEW_AHEAD="<url>|<path>"           a package read the way a streaming
+//                                                install reads it
+//
 // Faults are the fake NCM's own, so a test sets them the same way:
 //
 //   RELAY_FAKE_NCM=<dir>                 the jail (RELAY_PREVIEW_*_URL sets it)
@@ -38,6 +41,7 @@
 //   RELAY_FAKE_NCM_FAIL_REGISTER=<n>
 //   RELAY_FAKE_NCM_FAIL_COMMIT=1
 
+#include "core/ahead.hpp"
 #include "core/config.hpp"
 #include "core/files.hpp"
 #include "core/http.hpp"
@@ -45,6 +49,7 @@
 #include "core/ncz.hpp"
 #include "core/package.hpp"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdio>
@@ -181,8 +186,7 @@ int streamUrl(const std::string& url, const std::string& workdir)
                 trail += line + "\n";
             std::fprintf(stderr, "  %s\n", line.c_str());
         },
-        true,
-        [](float) {});
+        true);
 
     relay::files::writeFile(workdir + "/install.txt", out.steps);
     std::fprintf(stderr, "harness stream-url: %s registered=%d error=%s ncm=%s steps=%s\n", out.ok ? "ok" : "FAILED",
@@ -383,6 +387,31 @@ int main(int, char**)
         const int fixed = relay::install::refileUpdates(said);
         std::fprintf(stderr, "refile: fixed=%d\n%s", fixed, said.c_str());
         return 0;
+    }
+
+    if (const char* line = std::getenv("RELAY_PREVIEW_AHEAD"))
+    {
+        // The package's files one after the other, in the unpacker's mouthfuls
+        const std::vector<std::string> parts = split(line, 2);
+        relay::package::Remote remote        = relay::package::readRemote(parts[0]);
+        std::vector<relay::http::Ahead::Span> files;
+        for (const relay::package::RemoteEntry& entry : remote.entries)
+            files.push_back({ entry.offset, entry.size });
+        relay::http::Ahead ahead(parts[0], { "Authorization: secret" }, files);
+        std::FILE* out = std::fopen(parts[1].c_str(), "wb");
+        bool ok        = remote.ok && out;
+        for (const relay::http::Ahead::Span& file : files)
+            for (uint64_t at = 0; ok && at < file.size;)
+            {
+                std::vector<unsigned char> bytes;
+                const size_t take = static_cast<size_t>(std::min<uint64_t>(file.size - at, 250007));
+                ok                = ahead.read(file.at + at, bytes, take) && std::fwrite(bytes.data(), 1, take, out) == take;
+                at += take;
+            }
+        if (out)
+            std::fclose(out);
+        std::fprintf(stderr, "ahead: ok=%d waited=%.2f error=%s\n", ok ? 1 : 0, ahead.waited(), ahead.problem().c_str());
+        return ok ? 0 : 1;
     }
 
     if (const char* line = std::getenv("RELAY_PREVIEW_STREAM_URL"))

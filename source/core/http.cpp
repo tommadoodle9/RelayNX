@@ -9,6 +9,7 @@
 #include <cctype>
 #include <chrono>
 #include <condition_variable>
+#include <map>
 #include <mutex>
 #include <unistd.h>
 #include <thread>
@@ -302,11 +303,44 @@ Response postForm(const std::string& url, const std::string& body, const std::ve
     return response;
 }
 
+namespace
+{
+
+/// Where a package's address led last time. The site gives a temporary link
+/// for each request to it and counts those requests: one link serves a whole
+/// package for as long as it lasts
+std::mutex linksLock;
+std::map<std::string, std::string> links;
+
+std::vector<std::string> withoutCredentials(const std::vector<std::string>& headers);
+
+} // namespace
+
 bool fetchRange(const std::string& url, uint64_t offset, uint64_t length,
     const std::vector<std::string>& headers, std::string& out, std::string* error, long* status, int hops)
 {
     startCurl();
     out.clear();
+
+    if (hops == 0)
+    {
+        std::string known;
+        {
+            std::lock_guard<std::mutex> guard(linksLock);
+            if (const auto found = links.find(url); found != links.end())
+                known = found->second;
+        }
+        if (!known.empty())
+        {
+            if (fetchRange(known, offset, length, withoutCredentials(headers), out, error, status, 1))
+                return true;
+            // It ran out, most likely: ask for another
+            std::lock_guard<std::mutex> guard(linksLock);
+            links.erase(url);
+            out.clear();
+        }
+    }
+    out.reserve(static_cast<size_t>(length) + 1);
 
     CURL* curl = curl_easy_init();
     if (!curl)
@@ -334,7 +368,14 @@ bool fetchRange(const std::string& url, uint64_t offset, uint64_t length,
     curl_easy_setopt(curl, CURLOPT_HEADERFUNCTION, &readLocation);
     curl_easy_setopt(curl, CURLOPT_HEADERDATA, &location);
     curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 0L);
-    curl_easy_setopt(curl, CURLOPT_TIMEOUT, 40L);
+    if (length > 1024 * 1024)
+    {
+        // Slow is not stuck: a long stretch over weak Wi-Fi takes minutes
+        curl_easy_setopt(curl, CURLOPT_LOW_SPEED_LIMIT, 4096L);
+        curl_easy_setopt(curl, CURLOPT_LOW_SPEED_TIME, 30L);
+    }
+    else
+        curl_easy_setopt(curl, CURLOPT_TIMEOUT, 40L);
     curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 15L);
     curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
     curl_easy_setopt(curl, CURLOPT_IPRESOLVE, CURL_IPRESOLVE_V4);
@@ -357,17 +398,17 @@ bool fetchRange(const std::string& url, uint64_t offset, uint64_t length,
     // plainly, since it never wanted the credentials
     if (!location.empty() && code >= 300 && code < 400 && hops < 3)
     {
-        std::vector<std::string> plain;
-        for (const std::string& header : headers)
+        const std::string link = resolve(url, location);
+        if (!fetchRange(link, offset, length, withoutCredentials(headers), out, error, status, hops + 1))
+            return false;
+        if (hops == 0)
         {
-            std::string name = header.substr(0, header.find(':'));
-            for (char& c : name)
-                c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-            if (name == "authorization" || name == "cookie")
-                continue;
-            plain.push_back(header);
+            std::lock_guard<std::mutex> guard(linksLock);
+            if (links.size() > 64)
+                links.clear();
+            links[url] = link;
         }
-        return fetchRange(resolve(url, location), offset, length, plain, out, error, status, hops + 1);
+        return true;
     }
 
     if (result == CURLE_WRITE_ERROR)

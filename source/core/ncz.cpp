@@ -13,6 +13,10 @@
 
 #include <zstd.h>
 
+#ifdef __SWITCH__
+#include <switch.h>
+#endif
+
 namespace relay::ncz
 {
 
@@ -256,6 +260,81 @@ void ctrEncrypt(const unsigned char key[16], const unsigned char nonce[16], uint
     }
 }
 
+#ifdef __SWITCH__
+
+/// The same cipher by the processor's own instructions: a whole game goes
+/// through here, and a byte at a time that was most of an install
+void ctrByProcessor(const unsigned char key[16], const unsigned char nonce[16], uint64_t offset,
+    unsigned char* data, size_t length)
+{
+    unsigned char counter[16];
+    std::memcpy(counter, nonce, 8);
+    const uint64_t block = offset >> 4;
+    for (int i = 0; i < 8; i++)
+        counter[8 + i] = static_cast<unsigned char>((block >> ((7 - i) * 8)) & 0xFF);
+
+    Aes128CtrContext context;
+    aes128CtrContextCreate(&context, key, counter);
+    unsigned char skipped[16] = {};
+    if (const size_t skip = static_cast<size_t>(offset & 0xF); skip > 0)
+        aes128CtrCrypt(&context, skipped, skipped, skip);
+    aes128CtrCrypt(&context, data, data, length);
+}
+
+/// Checked against the plain one before it is trusted with a game
+bool processorAgrees()
+{
+    static const bool agrees = []()
+    {
+        unsigned char key[16];
+        unsigned char nonce[16];
+        for (int i = 0; i < 16; i++)
+        {
+            key[i]   = static_cast<unsigned char>(i * 7 + 1);
+            nonce[i] = static_cast<unsigned char>(i * 13 + 5);
+        }
+        std::vector<unsigned char> one(1000, 0x5A);
+        std::vector<unsigned char> two = one;
+        ctrEncrypt(key, nonce, 0xFFFF5, one.data(), one.size());
+        ctrByProcessor(key, nonce, 0xFFFF5, two.data(), two.size());
+        return one == two;
+    }();
+    return agrees;
+}
+
+void encryptSection(const unsigned char key[16], const unsigned char nonce[16], uint64_t offset,
+    unsigned char* data, size_t length)
+{
+    if (processorAgrees())
+        ctrByProcessor(key, nonce, offset, data, length);
+    else
+        ctrEncrypt(key, nonce, offset, data, length);
+}
+
+/// SHA-256 the same way
+class FastSha256
+{
+  public:
+    FastSha256() { sha256ContextCreate(&this->context); }
+    void update(const void* data, size_t size) { sha256ContextUpdate(&this->context, data, size); }
+    void finish(unsigned char out[32]) { sha256ContextGetHash(&this->context, out); }
+
+  private:
+    Sha256Context context;
+};
+
+#else
+
+using FastSha256 = Sha256;
+
+void encryptSection(const unsigned char key[16], const unsigned char nonce[16], uint64_t offset,
+    unsigned char* data, size_t length)
+{
+    ctrEncrypt(key, nonce, offset, data, length);
+}
+
+#endif
+
 constexpr uint64_t NCA_HEADER = 0x4000;
 constexpr size_t CHUNK        = 0x10000;
 
@@ -472,7 +551,7 @@ void encrypt(const Section& section, uint64_t offset, std::vector<unsigned char>
 {
     if (section.crypto != 3 && section.crypto != 4)
         return;
-    ctrEncrypt(section.key, section.counter, offset, data.data(), data.size());
+    encryptSection(section.key, section.counter, offset, data.data(), data.size());
 }
 
 } // namespace
@@ -686,7 +765,7 @@ Result decompress(const std::string& from, const std::string& to,
         return result;
     }
 
-    Sha256 hash;
+    FastSha256 hash;
 
     std::fwrite(header.data(), 1, header.size(), out);
     hash.update(header.data(), header.size());
@@ -931,7 +1010,7 @@ namespace
 struct Emitter
 {
     const Plan& plan;
-    Sha256& hash;
+    FastSha256& hash;
     const ByteSink& sink;
     std::string& error;
     std::vector<unsigned char> stage = std::vector<unsigned char>(STAGE);
@@ -967,7 +1046,7 @@ struct Emitter
 
             std::memcpy(this->stage.data() + this->filled, data, take);
             if (current.crypto == 3 || current.crypto == 4)
-                ctrEncrypt(current.key, current.counter, this->at, this->stage.data() + this->filled, take);
+                encryptSection(current.key, current.counter, this->at, this->stage.data() + this->filled, take);
 
             this->filled += take;
             this->at += take;
@@ -994,7 +1073,7 @@ Streamed unpack(const Plan& plan, const ByteSource& source, const ByteSink& sink
         return done;
     }
 
-    Sha256 hash;
+    FastSha256 hash;
     hash.update(plan.header.data(), plan.header.size());
     if (!sink(plan.header.data(), plan.header.size(), done.error))
         return done;

@@ -3,6 +3,8 @@
 
 #include "core/install.hpp"
 
+#include "core/ahead.hpp"
+
 #include "core/http.hpp"
 #include "core/keys.hpp"
 #include "core/ncz.hpp"
@@ -1177,14 +1179,14 @@ std::string describeEntry(uint64_t titleId)
                  NcmContentMetaType_AddOnContent })
         {
             s32 total = 0, written = 0;
-            NcmContentMetaKey keys[8] = {};
-            const Result listed       = ncmContentMetaDatabaseList(&database, &total, &written, keys, 8, type,
+            std::vector<NcmContentMetaKey> keys(512);
+            const Result listed       = ncmContentMetaDatabaseList(&database, &total, &written, keys.data(), 512, type,
                       titleId, 0, UINT64_MAX, NcmContentInstallType_Full);
             if (R_FAILED(listed) || written <= 0)
                 continue;
-            for (s32 i = 0; i < written && i < 8; i++)
+            for (s32 i = 0; i < written; i++)
             {
-                addEntry(out, database, keys[i]);
+                addEntry(out, database, keys[static_cast<size_t>(i)]);
                 any = true;
             }
         }
@@ -1663,7 +1665,7 @@ int dumpLibrary(std::string& out)
 
 Installed installFromUrl(const std::string& url, const std::vector<std::string>& headers,
     const std::function<void(const std::string&)>& progress, bool notify,
-    const std::function<void(float)>& fraction)
+    const std::function<void(uint64_t, uint64_t, double)>& transfer)
 {
     Installed done;
 
@@ -1678,49 +1680,50 @@ Installed installFromUrl(const std::string& url, const std::vector<std::string>&
     }
 
     Source source;
+    std::vector<relay::http::Ahead::Span> files;
     for (const relay::package::RemoteEntry& entry : remote.entries)
-        source.entries.push_back({ entry.name, entry.offset, entry.size });
-
-    // Ranges from the server, fetched in strides and served from what is
-    // already here: the decompressor asks in 256 KB mouthfuls, and a request
-    // per mouthful would spend more time waiting than reading
-    auto window = std::make_shared<std::string>();
-    auto windowAt = std::make_shared<uint64_t>(0);
-
-    source.readAt = [url, headers, window, windowAt](uint64_t at, std::vector<unsigned char>& out, size_t length)
     {
-        const uint64_t from = *windowAt;
-        if (!window->empty() && at >= from && at + length <= from + window->size())
-        {
-            out.assign(window->begin() + static_cast<long>(at - from),
-                window->begin() + static_cast<long>(at - from + length));
-            return true;
-        }
+        source.entries.push_back({ entry.name, entry.offset, entry.size });
+        files.push_back({ entry.offset, entry.size });
+    }
 
-        // Strides, not dribbles: a busy shop answers a request per 256 KB with
-        // 429 and the install dies of politeness. Thirty-two megabytes keeps
-        // the request count low enough to be welcome, and a refusal is waited
-        // out rather than thrown away
-        const uint64_t want = std::max<uint64_t>(length, 32ull * 1024 * 1024);
-        std::string bytes;
-        std::string error;
-        bool ok = false;
-        for (int attempt = 0; attempt < 4 && !ok; attempt++)
-        {
-            if (attempt > 0)
-                std::this_thread::sleep_for(std::chrono::seconds(2 * attempt));
-            ok = relay::http::fetchRange(url, at, want, headers, bytes, &error) && bytes.size() >= length;
-        }
-        if (!ok)
+    // Unpacking on one core, fetching on another, the interface on its own
+    relay::http::OnCore apart(1);
+    relay::http::Ahead ahead(url, headers, std::move(files));
+
+    using Clock      = std::chrono::steady_clock;
+    const auto began = Clock::now();
+    auto said        = began;
+    uint64_t taken   = 0;
+    uint64_t before  = 0;
+    double rate      = 0.0;
+    source.readAt    = [&](uint64_t at, std::vector<unsigned char>& out, size_t length)
+    {
+        if (!ahead.read(at, out, length))
             return false;
-
-        *windowAt = at;
-        *window   = std::move(bytes);
-        out.assign(window->begin(), window->begin() + static_cast<long>(length));
+        taken += length;
+        const double since = std::chrono::duration<double>(Clock::now() - said).count();
+        if (transfer && since >= 1.0)
+        {
+            const double lately = static_cast<double>(taken - before) / since;
+            rate                = rate <= 0.0 ? lately : rate * 0.8 + lately * 0.2;
+            said                = Clock::now();
+            before              = taken;
+            transfer(std::min(taken, remote.bytes), remote.bytes, rate);
+        }
         return true;
     };
 
-    return install(url, progress, notify, fraction, &source);
+    done = install(url, progress, notify, {}, &source);
+
+    const double seconds = std::chrono::duration<double>(Clock::now() - began).count();
+    char line[160];
+    std::snprintf(line, sizeof(line), "took %.0f s for %s, %.0f s of it waiting for the server\n", seconds,
+        relay::files::human(taken).c_str(), ahead.waited());
+    done.steps += line;
+    if (!done.ok && !ahead.problem().empty())
+        done.error += (done.error.empty() ? "" : ": ") + ahead.problem();
+    return done;
 }
 
 Installed install(const std::string& path, const std::function<void(const std::string&)>& progress, bool notify,
@@ -1911,7 +1914,7 @@ Installed install(const std::string& path, const std::function<void(const std::s
         if (packed)
         {
             if (progress)
-                progress("Taking apart " + content.id.substr(0, 8) + " (" + relay::files::human(content.size) + ")");
+                progress((given ? "Downloading and unpacking " : "Unpacking ") + relay::files::human(content.size));
             if (fraction)
                 fraction(static_cast<float>(done.registered) / static_cast<float>(meta.contents.size()));
 
@@ -1977,6 +1980,11 @@ Installed install(const std::string& path, const std::function<void(const std::s
                 {
                     done.steps += "  digest mismatch " + content.id.substr(0, 8) + ": got " + made.hash.substr(0, 16) +
                                   ", the meta says " + expected.substr(0, 16) + "\n";
+                    // The same wrong answer twice is a shape we read wrongly
+                    // or a bad file, and the sections are what tells them apart
+                    for (const relay::ncz::Section& part : plan.sections)
+                        done.steps += "    section at " + std::to_string(part.offset) + ", " +
+                                      std::to_string(part.size) + " bytes, crypto " + std::to_string(part.crypto) + "\n";
                     ncmContentStorageDeletePlaceHolder(&storage, &placeholder);
                     continue;
                 }
@@ -1996,7 +2004,7 @@ Installed install(const std::string& path, const std::function<void(const std::s
         }
 
         if (progress)
-            progress("Writing " + content.id.substr(0, 8) + " (" + relay::files::human(content.size) + ")");
+            progress((given ? "Downloading " : "Copying ") + relay::files::human(content.size));
         if (fraction)
             fraction(static_cast<float>(done.registered) / static_cast<float>(meta.contents.size()));
 

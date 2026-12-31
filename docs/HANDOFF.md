@@ -54,6 +54,10 @@ The `.nro` goes in `switch/` on the card.
   range requests writing a file; `downloadStream()` is the ordered pipeline
   (workers claim chunks, bounded ring, consumer called in order on the calling
   thread) that the installer uses.
+- `source/core/ahead.cpp` — how a streaming install reads its package: 32 MiB
+  stretches, the next one fetched while this one is unpacked, each on its own
+  core. `fetchRange()` keeps the temporary link a package's address led to, so
+  the site is asked once a package rather than once a stretch.
 - `source/core/ncz.cpp` — `.ncz` (a compressed NCA). `plan()` reads the header,
   section table and block table from a `ByteSource`; `unpack()` decompresses
   forward-only into a `ByteSink`, hashing as it goes and re-encrypting CTR
@@ -115,6 +119,12 @@ The `.nro` goes in `switch/` on the card.
   `readUltranx()` directly and sent nothing, so dbi.ultranx.ru answered 401
   to every catalogue and to "Find updates". Both now go through
   `withIdentity()`, which is the only place that header is decided.
+
+- **The unpacker's AES and SHA-256 were plain C++**, a byte at a time over every
+  compressed game. On the console they are libnx's now, checked against the
+  plain ones on first use.
+- **A file on the card is its content plus 0x4000 bytes**: the console's own
+  wrapping. `library.txt` lists the sizes without it.
 
 ## Testing
 

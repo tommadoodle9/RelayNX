@@ -191,8 +191,10 @@ Installed install(const std::string& path, const std::function<void(const std::s
 /// the content meta comes out of it, and every content is streamed into the
 /// console as it arrives. Nothing of the package is written to the card, so
 /// there is no "unpacking" step after the download: it is the install.
+/// `transfer` hears once a second how much of the package has been used, of how
+/// much, and how many bytes a second that is lately.
 Installed installFromUrl(const std::string& url, const std::vector<std::string>& headers,
     const std::function<void(const std::string&)>& progress = {}, bool notify = true,
-    const std::function<void(float)>& fraction = {});
+    const std::function<void(uint64_t done, uint64_t total, double rate)>& transfer = {});
 
 } // namespace relay::install

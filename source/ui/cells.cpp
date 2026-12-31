@@ -666,7 +666,7 @@ void keepSession(const std::string& url, const std::string& cookie)
 void installDownloaded(const std::string& path, ProgressDialog* dialog, const std::shared_ptr<bool>& alive,
     std::function<void(bool, std::string)> done)
 {
-    sayStage(dialog, alive, "Taking the package apart", 0.55f, 0.75f);
+    sayStage(dialog, alive, "Unpacking", 0.55f, 0.75f);
 
     aurore::async([path, dialog, alive, done]()
         {
@@ -689,7 +689,7 @@ void installDownloaded(const std::string& path, ProgressDialog* dialog, const st
         if (!installed.ok && relay::paths::extension(package) == "nsz")
         {
             report += "unpacking it first\n";
-            sayStage(dialog, alive, "Taking the package apart", 0.55f, 0.75f);
+            sayStage(dialog, alive, "Unpacking", 0.55f, 0.75f);
 
             relay::package::Converted made = relay::package::depack(package, explain, bar);
             report += std::string("convert: ") + (made.ok ? "ok" : made.error) + "\n";
@@ -869,7 +869,8 @@ void download(const std::string& url, const std::string& suggested, uint64_t siz
                     return relay::install::installFromUrl(url, headers,
                         [dialog, alive](const std::string& line) { say(dialog, alive, line); },
                         true,
-                        [dialog, alive](float value) { sayProgress(dialog, alive, value); });
+                        [dialog, alive](uint64_t got, uint64_t total, double rate)
+                        { sayTransfer(dialog, alive, got, total, rate); });
                 };
 
                 relay::install::Installed streamed = streamOnce();
@@ -1360,7 +1361,8 @@ void installSet(const std::string& title, const std::vector<sources::Item>& part
             {
                 made = install::installFromUrl(part.url, headersFor(part.url),
                     [dialog, alive](const std::string& line) { say(dialog, alive, line); }, true,
-                    [dialog, alive](float value) { sayProgress(dialog, alive, value); });
+                    [dialog, alive](uint64_t got, uint64_t total, double rate)
+                    { sayTransfer(dialog, alive, got, total, rate); });
                 trail += part.title + ": " + (made.ok ? "ok" : made.error) + "\n" + made.steps + "\n";
 
                 const bool busy = says(made.error, { "429", "Too Many Requests" });

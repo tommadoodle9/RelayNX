@@ -201,6 +201,20 @@ def main():
     manifest["update.nsp"] = build(os.path.join(args.folder, "update.nsp"), False, "Patch", "0100000000010800", 196608, 110)
     manifest["addon.nsp"] = build(os.path.join(args.folder, "addon.nsp"), False, "AddOnContent", "0100000000011001", 0, 120)
 
+    # Longer than one stretch of a streaming read, twice over
+    big = os.path.join(args.folder, "big.nsp")
+    data = [("a.nca", body(7, 71 * 1024 * 1024 + 13, False)), ("b.tik", body(8, 704, False)), ("c.nca", body(9, 5 * 1024 * 1024, False))]
+    names, rows, at = b"", b"", 0
+    for name, payload in data:
+        rows += struct.pack("<QQII", at, len(payload), len(names), 0)
+        names += name.encode() + b"\0"
+        at += len(payload)
+    with open(big, "wb") as out:
+        out.write(b"PFS0" + struct.pack("<III", len(data), len(names), 0) + rows + names)
+        for _, payload in data:
+            out.write(payload)
+    manifest["big.nsp"] = {"sha256": hashlib.sha256(b"".join(payload for _, payload in data)).hexdigest()}
+
     # What the tests assert against, rather than re-deriving it from the file
     import json
     with open(os.path.join(args.folder, "manifest.json"), "w") as out:

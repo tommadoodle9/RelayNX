@@ -768,6 +768,57 @@ def D5_too_many_requests():
 
 
 @case
+def D6_read_ahead():
+    c = Case("D6_read_ahead", "a package streamed from a site that hands out short-lived links and drops one stretch",
+        "every byte right, and the site asked for a link twice: once, and once more when it ran out")
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    import threading
+    with open(os.path.join(FIXTURES, "big.nsp"), "rb") as handle:
+        whole = handle.read()
+    seen = {"links": 0, "served": 0, "leaks": 0}
+
+    class Site(BaseHTTPRequestHandler):
+        def do_GET(self):
+            if self.path == "/package":
+                seen["links"] += 1
+                self.send_response(302)
+                self.send_header("Location", f"/file/{seen['links']}")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            seen["leaks"] += "Authorization" in self.headers
+            seen["served"] += 1
+            if self.path != f"/file/{seen['links']}" or (seen["served"] >= 6 and seen["links"] == 1):
+                self.send_response(403)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            start, end = (int(n) for n in self.headers["Range"][6:].split("-"))
+            span = whole[start:end + 1]
+            self.send_response(206)
+            self.send_header("Content-Length", str(len(span)))
+            self.end_headers()
+            self.wfile.write(span[:len(span) // 2] if seen["served"] == 8 else span)
+            if seen["served"] == 8:
+                self.close_connection = True
+
+        def log_message(self, *_):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Site)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        got = os.path.join(c.dir, "got.bin")
+        c.harness({"RELAY_PREVIEW_AHEAD": f"http://127.0.0.1:{server.server_port}/package|{got}"})
+        assert c.code == 0, c.err[-400:]
+        assert c.digest(got) == manifest("big.nsp")["sha256"], "the bytes are not the package's"
+        assert seen["leaks"] == 0, "the account's credentials went to the file host"
+        assert seen["links"] <= 3, seen
+    finally:
+        server.shutdown()
+
+
+@case
 def P1_preflight_skips():
     c = Case("P1_preflight_skips", "the preflight after a successful install",
         "every content of the package is on the card, so nothing is fetched again")
