@@ -209,6 +209,10 @@ Result serviceDispatchImpl(Service* service, u32 command, const void* in, size_t
     serviceDispatchImpl((service), (command), &(argument), sizeof(argument), nullptr, 0,        \
         SfDispatchParams{ __VA_ARGS__ })
 
+#define serviceDispatchInOut(service, command, argument, answer, ...)                          \
+    serviceDispatchImpl((service), (command), &(argument), sizeof(argument), &(answer),         \
+        sizeof(answer), SfDispatchParams{ __VA_ARGS__ })
+
 template <class T> Result serviceDispatchOut(Service* service, u32 command, T& out)
 {
     out = T{};
@@ -243,6 +247,18 @@ Result ncmContentMetaDatabaseListContentInfo(NcmContentMetaDatabase* database, s
 Result ncmContentMetaDatabaseHas(NcmContentMetaDatabase* database, bool* out, const NcmContentMetaKey* key);
 Result ncmContentMetaDatabaseGetSize(NcmContentMetaDatabase* database, u64* out, const NcmContentMetaKey* key);
 Result ncmContentMetaDatabaseCommit(NcmContentMetaDatabase* database);
+
+/// The versions the console insists on: RELAY_FAKE_LAUNCH_VERSION for every
+/// title, until one is pushed
+Result avmInitialize();
+void avmExit();
+Result avmGetLaunchRequiredVersion(u64 application, u32* version);
+Result avmPushLaunchVersion(u64 application, u32 version);
+
+inline u32 hosversionGet() { return 0x160000; }
+#define HOSVER_MAJOR(version) (((version) >> 16) & 0xFF)
+#define HOSVER_MINOR(version) (((version) >> 8) & 0xFF)
+#define HOSVER_MICRO(version) ((version) & 0xFF)
 
 Result nsListApplicationRecord(NsApplicationRecord* records, s32 count, s32 offset, s32* out);
 Result nsDeleteApplicationEntity(u64 applicationId);

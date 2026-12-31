@@ -27,8 +27,10 @@ import traceback
 HERE = os.path.dirname(os.path.abspath(__file__))
 PROJECT = os.environ.get("RELAY_PROJECT", os.path.expanduser(
     "~/.capy/worktrees/jam_01M9Y83RG2TA59SY6TJSXCF6EB"))
-HARNESS = os.path.join(PROJECT, "build-desktop", "relaynx-harness")
-PREVIEW = os.path.join(PROJECT, "build-desktop", "relaynx-preview")
+BUILD = os.environ.get("RELAY_BUILD", os.path.join(PROJECT, "build-desktop"))
+EXE = ".exe" if os.name == "nt" else ""
+HARNESS = os.path.join(BUILD, "relaynx-harness" + EXE)
+PREVIEW = os.path.join(BUILD, "relaynx-preview" + EXE)
 WORK = os.environ.get("RELAY_WORK", "/tmp/relay-harness")
 FIXTURES = os.path.join(WORK, "fixtures")
 
@@ -324,6 +326,69 @@ def I2_packed_install():
     compiled = [e for e in events if e["t"] == "register" and e["id"] == made["contents"][1]["id"]]
     if not compiled:
         raise AssertionError("the .ncz content was never registered")
+
+
+def install_parts(c, *names, env=None):
+    for name in names:
+        c.harness({"RELAY_PREVIEW_INSTALL": f"{os.path.join(FIXTURES, name)}|{os.path.join(c.dir, 'ncm')}", **(env or {})})
+        assert c.code == 0, f"{name} exited {c.code}: {c.err[-800:]}"
+
+
+def last_record(c, title="0100000000010000"):
+    records = [e for e in c.journal() if e["t"] == "record"]
+    stray = [e["title"] for e in records if e["title"] != title]
+    if stray:
+        raise AssertionError(f"a record under something that is not the game: {stray}")
+    return [(e["id"], e["version"]) for e in records[-1]["entries"]] if records else None
+
+
+GAME = ("0100000000010000", 65536)
+UPDATE = ("0100000000010800", 196608)
+ADD_ON = ("0100000000011001", 0)
+
+
+@case
+def I2b_update_is_filed():
+    c = Case("I2b_update_is_filed", "a game, then its update, then an add-on",
+        "one record under the game, naming all three: without the update in it the console asks for it forever")
+    install_parts(c, "plain.nsp")
+    assert last_record(c) == [GAME], last_record(c)
+    install_parts(c, "update.nsp")
+    assert last_record(c) == [GAME, UPDATE], last_record(c)
+    install_parts(c, "addon.nsp")
+    assert last_record(c) == [GAME, UPDATE, ADD_ON], last_record(c)
+
+
+@case
+def I2c_update_alone():
+    c = Case("I2c_update_alone", "an update whose game is not installed", "no record: there is no game to file")
+    install_parts(c, "update.nsp")
+    assert last_record(c) is None, last_record(c)
+
+
+@case
+def I2d_launch_version():
+    c = Case("I2d_launch_version", "the console insists on a version", "brought down only when nothing here meets it")
+    install_parts(c, "plain.nsp", env={"RELAY_FAKE_LAUNCH_VERSION": "196608"})
+    install_parts(c, "update.nsp", env={"RELAY_FAKE_LAUNCH_VERSION": "196608"})
+    pushed = [e["version"] for e in c.journal() if e["t"] == "launch-version"]
+    assert pushed == [65536], pushed
+
+
+@case
+def I2e_refile():
+    c = Case("I2e_refile", "a record that leaves the update out, as this app used to write", "filled in, once")
+    install_parts(c, "plain.nsp", "update.nsp")
+    where = os.path.join(c.dir, "ncm", "records", GAME[0])
+    with open(where, "rb") as handle:
+        whole = handle.read()
+    with open(where, "wb") as handle:
+        handle.write(whole[:0x18])
+    c.harness({"RELAY_PREVIEW_REFILE": os.path.join(c.dir, "ncm")})
+    assert "refile: fixed=1" in c.err, c.err[-400:]
+    assert last_record(c) == [GAME, UPDATE], last_record(c)
+    c.harness({"RELAY_PREVIEW_REFILE": os.path.join(c.dir, "ncm")})
+    assert "refile: fixed=0" in c.err, c.err[-400:]
 
 
 @case

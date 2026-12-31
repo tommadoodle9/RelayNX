@@ -96,11 +96,13 @@ The `.nro` goes in `switch/` on the card.
   the SHA-256, then the id). Without them nothing is verified.
 - **Tickets were read with `fopen(path)`** — fine for a file, fatal for a
   stream: the title installs and refuses to start (2123-0011).
-- **Patch records must be filed under the game's id, with the game's key.**
-  Filed under the patch's own id the console keeps asking for an update; filed
-  with the patch's key the home menu draws a cartridge badge.
-- **Add-ons take no application record** — one filed under a DLC id is a
-  nameless tile that cannot be opened.
+- **A game's record names everything installed of it**: one record under the
+  game's id, holding the keys of the game, its newest update and its add-ons
+  (`fileGame()`). We used to file only the game's key after an update, so the
+  console did not know the update was there and could refuse to start the game
+  with "update required". Only the update's key draws a cartridge badge, and a
+  record under an update's or add-on's own id makes a ghost tile.
+  `refileUpdates()` (Console, Fix "update required") repairs old records.
 - **`requiredSystemVersion` is written as 0** in the entry (the CNMT claim is
   logged), which is what the console's own entries carry.
 - **FAT32 stops at 4 GB per file** — the card holds 7 GB games because the
@@ -115,6 +117,10 @@ The `.nro` goes in `switch/` on the card.
   `withIdentity()`, which is the only place that header is decided.
 
 ## Testing
+
+On Windows, build the `relaynx-harness` and `relaynx-preview` targets as for the
+preview below, then run `tools/harness/matrix.py` with `RELAY_PROJECT`,
+`RELAY_BUILD` and `RELAY_WORK` set to Windows paths.
 
 `bash scripts/harness.sh` builds `relaynx-harness`, which compiles the **real**
 `install.cpp` against a fake libnx and a fake NCM, and runs 19 fault-injection

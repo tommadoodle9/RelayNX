@@ -26,6 +26,9 @@
 //   RELAY_PREVIEW_PREFLIGHT="<url>|<dir>"        "every content is already
 //                                                here": the step before a fetch
 //
+//   RELAY_PREVIEW_REFILE="<dir>"                 fill in the records that leave an
+//                                                installed update out
+//
 // Faults are the fake NCM's own, so a test sets them the same way:
 //
 //   RELAY_FAKE_NCM=<dir>                 the jail (RELAY_PREVIEW_*_URL sets it)
@@ -371,6 +374,15 @@ int main(int, char**)
         report("install", out.ok, "registered=" + std::to_string(out.registered) + " error=" + out.error);
         code = out.ok ? 0 : 1;
         ran  = true;
+    }
+
+    if (const char* where = std::getenv("RELAY_PREVIEW_REFILE"))
+    {
+        setenv("RELAY_FAKE_NCM", where, 1);
+        std::string said;
+        const int fixed = relay::install::refileUpdates(said);
+        std::fprintf(stderr, "refile: fixed=%d\n%s", fixed, said.c_str());
+        return 0;
     }
 
     if (const char* line = std::getenv("RELAY_PREVIEW_STREAM_URL"))

@@ -30,6 +30,7 @@ constexpr int VERIFY_ROW  = 1;
 constexpr int UPDATES_ROW = 2;
 constexpr int UPDATER_ROW = 3;
 constexpr int CRASH_ROW   = 4;
+constexpr int REFILE_ROW  = 5;
 
 } // namespace
 
@@ -68,6 +69,7 @@ void ConsoleTab::reload()
 
     const int health = this->source.addSection("Keep it healthy");
     add(health, "refresh", "Find updates", "Looks for newer versions of the games you have", UPDATES_ROW);
+    add(health, "tools", "Fix “update required”", "For games that have their update and still ask for it", REFILE_ROW);
     add(health, "shield", "Check for problems", "Finds broken tiles and repairs the ones it can", CHECK_ROW);
     add(health, "check", "Verify every game", "Makes sure no game is missing any of its files", VERIFY_ROW);
 
@@ -106,6 +108,9 @@ void ConsoleTab::choose(const Row& row)
         case CHECK_ROW:
             this->check();
             return;
+        case REFILE_ROW:
+            this->refile();
+            return;
         case VERIFY_ROW:
             this->verify();
             return;
@@ -124,6 +129,26 @@ void ConsoleTab::choose(const Row& row)
         default:
             return;
     }
+}
+
+void ConsoleTab::refile()
+{
+    this->busy = true;
+    this->header->setDetail("Looking at how each game is registered…");
+
+    aurore::async([this]()
+        {
+        std::string report;
+        const int fixed = relay::install::refileUpdates(report);
+        relay::files::writeFile(relay::paths::join(relay::paths::logsDir(), "refile.txt"), report);
+
+        aurore::sync([this, fixed]()
+            {
+            this->busy = false;
+            notify(fixed ? "Fixed " + std::to_string(fixed) + (fixed == 1 ? " game" : " games")
+                         : "Every game has its update registered",
+                "Restart the console, then try the game again. What was found is in refile.txt in the logs.");
+            this->reload(); }); });
 }
 
 void ConsoleTab::check()

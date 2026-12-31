@@ -104,7 +104,7 @@ def ncz(nca_bytes):
 META_ID = "0100000000010000"
 
 
-def build(path, packed):
+def build(path, packed, meta_type="Application", meta_id_text=META_ID, version=65536, seed=100):
     contents = [
         # type, name, size
         ("Program", "program.nca", 6 * 1024 * 1024 + 12345),
@@ -116,7 +116,7 @@ def build(path, packed):
     rows = []   # (type, id, size, hash)
 
     for index, (kind, name, size) in enumerate(contents):
-        plain = nca(name, size, 100 + index)
+        plain = nca(name, size, seed + index)
         digest = hashlib.sha256(plain).hexdigest()
 
         # A content's id is the first 16 bytes of its digest — the format's
@@ -131,21 +131,21 @@ def build(path, packed):
 
         rows.append((kind, cid, len(plain), digest))
 
-    meta_bytes = b"\0" * 0x4000
+    meta_bytes = (b"\0" * 0x3FFF) + bytes([seed - 100])
     meta_digest = hashlib.sha256(meta_bytes).hexdigest()
     meta_id = meta_digest[:32]
     files.insert(0, (meta_id + ".cnmt.nca", meta_bytes))
 
-    xml = ["<ContentMeta>", "  <Type>Application</Type>", f"  <Id>{META_ID}</Id>", "  <Version>65536</Version>",
+    xml = ["<ContentMeta>", f"  <Type>{meta_type}</Type>", f"  <Id>{meta_id_text}</Id>", f"  <Version>{version}</Version>",
            "  <RequiredSystemVersion>0</RequiredSystemVersion>"]
     for kind, cid, size, digest in rows:
         xml += ["  <Content>", f"    <Type>{kind}</Type>", f"    <Id>{cid}</Id>", f"    <Size>{size}</Size>",
                 f"    <Hash>{digest}</Hash>", "    <KeyGeneration>0</KeyGeneration>", "  </Content>"]
     xml += ["</ContentMeta>", ""]
-    files.append((META_ID + ".cnmt.xml", "\n".join(xml).encode()))
+    files.append((meta_id_text + ".cnmt.xml", "\n".join(xml).encode()))
 
-    files.append((META_ID + ".tik", bytes(range(256)) * 3))
-    files.append((META_ID + ".cert", b"CERT" + bytes([7]) * 0x6FC))
+    files.append((meta_id_text + ".tik", bytes(range(256)) * 3))
+    files.append((meta_id_text + ".cert", b"CERT" + bytes([7]) * 0x6FC))
 
     # A PFS0: header, one 24-byte row per file, the names, then the data
     names = b""
@@ -170,7 +170,7 @@ def build(path, packed):
 
     report = {
         "path": path,
-        "meta": META_ID,
+        "meta": meta_id_text,
         "contents": [
             {"type": kind, "id": cid, "size": size, "sha256": digest}
             for kind, cid, size, digest in rows
@@ -196,6 +196,10 @@ def main():
         print(f"{made['path']}: {made['size']} bytes, {len(made['contents'])} contents, meta {made['meta']}")
         for row in made["contents"]:
             print(f"  {row['type']:8} {row['id']} {row['size']} {row['sha256'][:16]}…")
+
+    # The same game's update and an add-on, as a catalogue hands them over
+    manifest["update.nsp"] = build(os.path.join(args.folder, "update.nsp"), False, "Patch", "0100000000010800", 196608, 110)
+    manifest["addon.nsp"] = build(os.path.join(args.folder, "addon.nsp"), False, "AddOnContent", "0100000000011001", 0, 120)
 
     # What the tests assert against, rather than re-deriving it from the file
     import json

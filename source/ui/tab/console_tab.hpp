@@ -21,6 +21,7 @@ class ConsoleTab : public Page
     void reload();
     void choose(const Row& row);
     void check();
+    void refile();
     void verify();
     void findUpdates();
     void checkForUpdate();

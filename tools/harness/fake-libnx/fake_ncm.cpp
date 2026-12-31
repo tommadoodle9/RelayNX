@@ -369,12 +369,37 @@ Result serviceDispatchImpl(Service* service, u32 command, const void* in, size_t
         std::snprintf(text, sizeof(text), "%016llx", static_cast<unsigned long long>(title));
         makeDirs(root() + "/records");
         const std::string where = root() + "/records/" + text;
-        if (std::FILE* file = std::fopen(where.c_str(), "w"))
+        // The entries themselves, for command 17 to hand back
+        if (std::FILE* file = std::fopen(where.c_str(), "wb"))
         {
-            std::fprintf(file, "%s", text);
+            std::fwrite(params.buffers[0].ptr, 1, params.buffers[0].size, file);
             std::fclose(file);
         }
-        append("{\"t\":\"record\",\"title\":" + quoted(text) + "}");
+        std::string entries;
+        for (size_t at = 0; at + 0x18 <= params.buffers[0].size; at += 0x18)
+        {
+            NcmContentMetaKey key = {};
+            std::memcpy(&key, static_cast<const unsigned char*>(params.buffers[0].ptr) + at, sizeof(key));
+            char id[24];
+            std::snprintf(id, sizeof(id), "%016llx", static_cast<unsigned long long>(key.id));
+            entries += (entries.empty() ? "" : ",") + ("{\"id\":" + quoted(id)) + ",\"version\":" + number(key.version) + "}";
+        }
+        append("{\"t\":\"record\",\"title\":" + quoted(text) + ",\"entries\":[" + entries + "]}");
+        return 0;
+    }
+    if (command == 17)
+    {
+        u64 title = 0;
+        std::memcpy(&title, static_cast<const unsigned char*>(in) + 8, 8);
+        char text[24];
+        std::snprintf(text, sizeof(text), "%016llx", static_cast<unsigned long long>(title));
+        s32 count = 0;
+        if (std::FILE* file = std::fopen((root() + "/records/" + text).c_str(), "rb"))
+        {
+            count = static_cast<s32>(std::fread(params.buffers[0].ptr, 0x18, params.buffers[0].size / 0x18, file));
+            std::fclose(file);
+        }
+        std::memcpy(out, &count, sizeof(count));
         return 0;
     }
     if (command == 27)
@@ -383,6 +408,23 @@ Result serviceDispatchImpl(Service* service, u32 command, const void* in, size_t
         return 0;
     }
     append("{\"t\":\"dispatch\",\"command\":" + number(command) + "}");
+    return 0;
+}
+
+Result avmInitialize() { return 0; }
+void avmExit() { }
+
+Result avmGetLaunchRequiredVersion(u64 application, u32* version)
+{
+    (void)application;
+    const char* wanted = std::getenv("RELAY_FAKE_LAUNCH_VERSION");
+    *version           = wanted ? static_cast<u32>(std::strtoul(wanted, nullptr, 10)) : 0;
+    return 0;
+}
+
+Result avmPushLaunchVersion(u64 application, u32 version)
+{
+    append("{\"t\":\"launch-version\",\"title\":" + number(application) + ",\"version\":" + number(version) + "}");
     return 0;
 }
 
@@ -781,7 +823,8 @@ Result ncmContentMetaDatabaseList(NcmContentMetaDatabase* database, s32* total, 
             unsigned kind          = 0;
             if (std::sscanf(name.c_str(), "%16llx-%8x-%2x", &got, &version, &kind) != 3)
                 continue;
-            if (id != 0 && got != id)
+            // Asked by the game: its update and its add-ons are its own too
+            if (id != 0 && got != id && (got & ~0x1FFFull) != id)
                 continue;
             if (static_cast<u8>(kind) != static_cast<u8>(type))
                 continue;

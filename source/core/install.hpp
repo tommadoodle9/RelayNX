@@ -153,6 +153,11 @@ std::string describeEntry(uint64_t titleId);
 /// were taken out; `report` names them.
 int repairRecords(std::string& report);
 
+/// Files again every game whose record leaves out an update or an add-on that
+/// is installed, and brings down a launch version nothing here can meet.
+/// Returns how many records were filled in; `report` says what was found.
+int refileUpdates(std::string& report);
+
 /// Writes what the console believes about every title it lists — the entries
 /// by type and their versions — into `out`. Read when a game insists on an
 /// update that was just installed.

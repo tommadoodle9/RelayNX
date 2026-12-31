@@ -258,12 +258,25 @@ Result importTicket(const void* ticket, size_t ticketSize, const void* certifica
     free(certPage);
     return result;
 }
-/// Tells the application manager the title exists: its own list — the one the
-/// library and the home menu read — is not built from the content manager, so
-/// an install that stops at `ncm` is invisible until this is called. Command
-/// 16, `{last_event, tid}` and one content-storage record, with the event the
-/// console's own entries carry.
-Result pushApplicationRecord(const NcmContentMetaKey& key, uint64_t titleId, NcmStorageId where)
+/// One line of an application record: a content meta entry, and where it is
+struct RecordEntry
+{
+    NcmContentMetaKey key;
+    u8 storage;
+    u8 padding[7];
+};
+static_assert(sizeof(RecordEntry) == 0x18);
+
+/// The game an id belongs to: updates sit 0x800 above it, add-ons from 0x1000
+u64 gameOf(u64 id)
+{
+    return id & ~static_cast<u64>(0x1FFF);
+}
+
+/// Files a game with the application manager: its own list, the one the home
+/// menu reads, is not built from the content manager. Command 16 takes
+/// `{last_event, id}` and the entries that make the game up.
+Result pushApplicationRecord(u64 game, const std::vector<RecordEntry>& entries)
 {
     struct
     {
@@ -273,16 +286,7 @@ Result pushApplicationRecord(const NcmContentMetaKey& key, uint64_t titleId, Ncm
     // Read off a title DBI had just installed: the event it records is 1,
     // LocalInstalled. 3 is GameCardInserted, and the console's own `ns` aborts
     // on it — which is the crash this call used to cause.
-    } in = { 1 /* LocalInstalled */, { 0 }, titleId };
-
-    struct
-    {
-        NcmContentMetaKey key;
-        u8 storage_id;
-        u8 padding[7];
-    } record = {};
-    record.key       = key;
-    record.storage_id = static_cast<u8>(where);
+    } in = { 1 /* LocalInstalled */, { 0 }, game };
 
     Service manager = {0};
     const Result opened = nsGetApplicationManagerInterface(&manager);
@@ -291,9 +295,108 @@ Result pushApplicationRecord(const NcmContentMetaKey& key, uint64_t titleId, Ncm
 
     const Result pushed = serviceDispatchIn(&manager, 16, in,
         .buffer_attrs = { SfBufferAttr_HipcMapAlias | SfBufferAttr_In },
-        .buffers      = { { &record, sizeof(record) } });
+        .buffers      = { { const_cast<RecordEntry*>(entries.data()), entries.size() * sizeof(RecordEntry) } });
     serviceClose(&manager);
     return pushed;
+}
+
+/// The entries the application manager has filed for a game now
+Result readApplicationRecord(u64 game, std::vector<RecordEntry>& entries)
+{
+    struct
+    {
+        u64 offset;
+        u64 tid;
+    } in = { 0, game };
+
+    entries.assign(1024, {});
+    Service manager = {0};
+    const Result opened = nsGetApplicationManagerInterface(&manager);
+    if (R_FAILED(opened))
+        return opened;
+
+    s32 count         = 0;
+    const Result read = serviceDispatchInOut(&manager, 17, in, count,
+        .buffer_attrs = { SfBufferAttr_HipcMapAlias | SfBufferAttr_Out },
+        .buffers      = { { entries.data(), entries.size() * sizeof(RecordEntry) } });
+    serviceClose(&manager);
+    entries.resize(R_SUCCEEDED(read) && count > 0 ? static_cast<size_t>(count) : 0);
+    return read;
+}
+
+/// What is installed of a game: the game, then its newest update, then its
+/// add-ons, on the card or in the console's own memory (which is only read)
+std::vector<RecordEntry> installedParts(u64 game)
+{
+    std::vector<RecordEntry> parts;
+    for (NcmContentMetaType type : { NcmContentMetaType_Application, NcmContentMetaType_Patch,
+             NcmContentMetaType_AddOnContent })
+        for (NcmStorageId where : { NcmStorageId_SdCard, NcmStorageId_BuiltInUser })
+        {
+            NcmContentMetaDatabase database = {};
+            if (R_FAILED(ncmOpenContentMetaDatabase(&database, where)))
+                continue;
+            std::vector<NcmContentMetaKey> keys(1024);
+            s32 total = 0, written = 0;
+            const Result listed = ncmContentMetaDatabaseList(&database, &total, &written, keys.data(),
+                static_cast<s32>(keys.size()), type, game, 0, UINT64_MAX, NcmContentInstallType_Full);
+            ncmContentMetaDatabaseClose(&database);
+            if (R_FAILED(listed))
+                continue;
+
+            for (s32 i = 0; i < written; i++)
+            {
+                const RecordEntry one = { keys[static_cast<size_t>(i)], static_cast<u8>(where), { 0 } };
+                const auto same       = std::find_if(parts.begin(), parts.end(),
+                          [&one](const RecordEntry& part) { return part.key.id == one.key.id; });
+                if (same == parts.end())
+                    parts.push_back(one);
+                else if (one.key.version > same->key.version)
+                    *same = one;
+            }
+        }
+    return parts;
+}
+
+/// The version the console insists on before it starts a game, brought down to
+/// the newest one there is here. Higher than that, it asks for an update that
+/// the update check then says does not exist
+std::string settleLaunchVersion(u64 game, const std::vector<RecordEntry>& parts)
+{
+    u32 newest = 0;
+    for (const RecordEntry& part : parts)
+        if (part.key.type != META_ADD_ON)
+            newest = std::max(newest, part.key.version);
+
+    const Result opened = avmInitialize();
+    if (R_FAILED(opened))
+        return "launch version: could not ask, " + hexResult(opened) + "\n";
+    u32 wanted       = 0;
+    const Result got = avmGetLaunchRequiredVersion(game, &wanted);
+    std::string said = "launch version: wants " + std::to_string(wanted) + " (" + hexResult(got) + "), has " +
+                       std::to_string(newest);
+    if (R_SUCCEEDED(got) && wanted > newest)
+        said += ", brought down: " + hexResult(avmPushLaunchVersion(game, newest));
+    avmExit();
+    return said + "\n";
+}
+
+/// Files everything installed of a game under it. An update left out is an
+/// update the console does not know it has: it runs the old version, or asks
+/// for the update and will not start at all
+std::string fileGame(u64 game)
+{
+    const std::vector<RecordEntry> parts = installedParts(game);
+    if (parts.empty() || parts.front().key.type != META_APPLICATION)
+        return "application record: left alone, since the game itself is not installed\n";
+
+    std::string said = "application record: " + hexResult(pushApplicationRecord(game, parts));
+    for (const RecordEntry& part : parts)
+        if (part.key.type != META_ADD_ON)
+            said += std::string(part.key.type == META_PATCH ? ", update " : ", game ") + std::to_string(part.key.version);
+    said += ", " + std::to_string(std::count_if(parts.begin(), parts.end(),
+                       [](const RecordEntry& part) { return part.key.type == META_ADD_ON; })) + " add-ons\n";
+    return said + settleLaunchVersion(game, parts);
 }
 
 /// How many tickets the console's ES holds, common and personalised: a
@@ -1439,6 +1542,51 @@ int repairRecords(std::string& report)
     return removed;
 }
 
+int refileUpdates(std::string& report)
+{
+    int fixed = 0;
+#ifdef __SWITCH__
+    std::vector<NsApplicationRecord> records(512);
+    s32 listed = 0;
+    if (R_FAILED(nsListApplicationRecord(records.data(), static_cast<s32>(records.size()), 0, &listed)))
+    {
+        report = "The console would not list its games.\n";
+        return 0;
+    }
+
+    for (s32 i = 0; i < listed; i++)
+    {
+        const u64 game                       = records[static_cast<size_t>(i)].application_id;
+        const std::vector<RecordEntry> parts = installedParts(game);
+        // A game card, or a game that was archived: not ours to touch
+        if (parts.empty() || parts.front().key.type != META_APPLICATION)
+            continue;
+
+        std::vector<RecordEntry> filed;
+        if (R_FAILED(readApplicationRecord(game, filed)))
+            continue;
+        const bool whole = std::all_of(parts.begin(), parts.end(), [&filed](const RecordEntry& part)
+            {
+            return std::any_of(filed.begin(), filed.end(), [&part](const RecordEntry& one)
+                { return one.key.id == part.key.id && one.key.version == part.key.version; }); });
+
+        char id[24];
+        std::snprintf(id, sizeof(id), "%016llX", static_cast<unsigned long long>(game));
+        if (whole)
+        {
+            report += std::string(id) + "\n" + settleLaunchVersion(game, parts);
+            continue;
+        }
+        report += std::string(id) + ": " + std::to_string(filed.size()) + " parts filed, " +
+                  std::to_string(parts.size()) + " installed\n" + fileGame(game);
+        fixed++;
+    }
+#else
+    (void)report;
+#endif
+    return fixed;
+}
+
 bool allContentsPresent(const std::vector<std::string>& ids)
 {
     if (ids.empty())
@@ -2072,37 +2220,8 @@ Installed install(const std::string& path, const std::function<void(const std::s
                       ", personalised " + hexResult(personalizedResult) + " " + std::to_string(personalized) + "\n";
     }
 
-    if (notify && meta.type == META_APPLICATION)
-    {
-        done.steps += "application record: " + hexResult(pushApplicationRecord(key, key.id, where)) + "\n";
-    }
-    else if (notify && meta.type == META_PATCH)
-    {
-        // The record belongs to the game, not to the update: it is what tells
-        // the launcher that this title changed, and without it the console
-        // goes on asking for an update it already has. The key has to be the
-        // game's own entry: a record whose key names a patch reads as an update
-        // held on a game card, and the home menu draws a cartridge badge on a
-        // title that has never been near one
-        const uint64_t base = key.id & ~static_cast<uint64_t>(0xFFF);
-
-        NcmContentMetaKey application = {};
-        const Result looked = ncmContentMetaDatabaseGetLatestContentMetaKey(&database, &application, base);
-        if (R_FAILED(looked) || application.type != META_APPLICATION)
-        {
-            application      = key;
-            application.id   = base;
-            application.type = META_APPLICATION;
-        }
-
-        done.steps += "application record: " + hexResult(pushApplicationRecord(application, base, where)) + "\n";
-    }
-    else if (notify)
-    {
-        // An add-on is not an app: a record filed under its own id puts a
-        // nameless tile on the home menu that launches nothing
-        done.steps += "application record: left alone (an add-on is not an app)\n";
-    }
+    if (notify)
+        done.steps += fileGame(gameOf(meta.id));
     else
         done.steps += "application record: left to the console (it builds them at boot)\n";
 
