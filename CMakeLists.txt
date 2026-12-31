@@ -26,7 +26,7 @@ set(PACKAGE_NAME "dev.relaynx.relay")
 # Homebrew: no title id, hbmenu loads the .nro as it is
 set(PROJECT_TITLEID "")
 set(PROJECT_AUTHOR "Relay NX")
-set(PROJECT_ICON ${CMAKE_CURRENT_SOURCE_DIR}/resources/img/relaynx_icon.jpg)
+set(PROJECT_ICON ${CMAKE_CURRENT_SOURCE_DIR}/resources/img/icon_256.jpg)
 set(PROJECT_RESOURCES ${CMAKE_CURRENT_SOURCE_DIR}/resources)
 
 set(RELAY_SRC
