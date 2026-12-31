@@ -29,6 +29,7 @@
 #include <cstdio>
 #include <deque>
 #include <fstream>
+#include <initializer_list>
 #include <map>
 #include <set>
 #include <thread>
@@ -484,14 +485,14 @@ void onFrame(ProgressDialog* dialog, const std::shared_ptr<bool>& alive, Work wo
 void say(ProgressDialog* dialog, const std::shared_ptr<bool>& alive, const std::string& line)
 {
     relay::job::staged(line);
-    onFrame(dialog, alive, [&line](ProgressDialog& view) { view.setDetail(line); });
+    onFrame(dialog, alive, [line](ProgressDialog& view) { view.setDetail(line); });
 }
 
 void sayStage(ProgressDialog* dialog, const std::shared_ptr<bool>& alive, const std::string& label, float from,
     float to)
 {
     relay::job::staged(label);
-    onFrame(dialog, alive, [&label, from, to](ProgressDialog& view) { view.setStage(label, from, to); });
+    onFrame(dialog, alive, [label, from, to](ProgressDialog& view) { view.setStage(label, from, to); });
 }
 
 void sayProgress(ProgressDialog* dialog, const std::shared_ptr<bool>& alive, float fraction)
@@ -732,6 +733,12 @@ void installDownloaded(const std::string& path, ProgressDialog* dialog, const st
 
 void download(const std::string& url, const std::string& suggested, uint64_t size, std::function<void()> onDone)
 {
+    if (const std::string clock = console::clockProblem(); !clock.empty() && url.compare(0, 6, "https:") == 0)
+    {
+        notify("The console's clock is wrong", clock);
+        return;
+    }
+
     const std::string folder = Config::get().downloadDir;
     std::string name         = relay::paths::filename(url);
     size_t query             = name.find('?');
@@ -1289,31 +1296,50 @@ std::vector<std::string> headersFor(const std::string& url)
     return headers;
 }
 
-void installSet(const std::string& title, const std::vector<sources::Item>& parts, std::function<void()> onDone)
+void installSet(const std::string& title, const std::vector<sources::Item>& parts,
+    std::function<void(const std::vector<sources::Item>& left)> onDone)
 {
     if (parts.empty())
         return;
+    if (const std::string clock = console::clockProblem(); !clock.empty())
+    {
+        notify("The console's clock is wrong", clock);
+        return;
+    }
 
     auto* dialog = new ProgressDialog(title);
     dialog->open();
 
-    const std::shared_ptr<bool> alive              = dialog->alive;
+    const std::shared_ptr<bool> alive               = dialog->alive;
     const std::shared_ptr<std::atomic<bool>> cancel = dialog->cancel;
     relay::job::started(title);
 
     aurore::async([parts, dialog, alive, cancel, onDone]()
         {
         relay::app::keepAwake(true);
-        int done = 0;
+        std::vector<sources::Item> left;
         std::string failures;
         std::string trail;
         std::set<std::string> seen;    // the titles tried so far
         std::set<std::string> missing; // the ones whose first part failed
+        bool cutOff = false;           // the site itself is out of reach
 
-        for (size_t i = 0; i < parts.size() && !cancel->load(); i++)
+        const auto says = [](const std::string& error, std::initializer_list<const char*> words)
+        {
+            return std::any_of(words.begin(), words.end(),
+                [&error](const char* word) { return error.find(word) != std::string::npos; });
+        };
+
+        for (size_t i = 0; i < parts.size(); i++)
         {
             const sources::Item& part = parts[i];
-            const float each          = 1.0f / static_cast<float>(parts.size());
+            if (cutOff || cancel->load())
+            {
+                left.push_back(part);
+                continue;
+            }
+
+            const float each = 1.0f / static_cast<float>(parts.size());
             sayStage(dialog, alive, part.title + "  ·  " + std::to_string(i + 1) + " of " + std::to_string(parts.size()),
                 each * static_cast<float>(i), each * static_cast<float>(i + 1));
 
@@ -1321,55 +1347,68 @@ void installSet(const std::string& title, const std::vector<sources::Item>& part
             if (!part.titleId.empty() && missing.contains(part.titleId))
             {
                 failures += part.title + ": skipped, since the game did not go in\n";
+                left.push_back(part);
                 continue;
             }
 
-            const auto once = [&]()
+            // A site that drops a range gets one more go after a breath. One
+            // that says it is asked too often is left alone for a while, which
+            // a long list of games will meet sooner or later
+            install::Installed made;
+            for (int attempt = 0; attempt < 4 && !cancel->load(); attempt++)
             {
-                return install::installFromUrl(part.url, headersFor(part.url),
+                made = install::installFromUrl(part.url, headersFor(part.url),
                     [dialog, alive](const std::string& line) { say(dialog, alive, line); }, true,
                     [dialog, alive](float value) { sayProgress(dialog, alive, value); });
-            };
-            install::Installed made = once();
-            if (!made.ok && !cancel->load())
-            {
-                // One more go, after a breath: a shop that drops a range in
-                // the middle is not a reason to give up on the title
-                std::this_thread::sleep_for(std::chrono::seconds(3));
-                made = once();
-            }
-            const bool leads = part.titleId.empty() || seen.insert(part.titleId).second;
-            if (!made.ok && leads && !part.titleId.empty())
-                missing.insert(part.titleId);
+                trail += part.title + ": " + (made.ok ? "ok" : made.error) + "\n" + made.steps + "\n";
 
-            trail += part.title + ": " + (made.ok ? "ok" : made.error) + "\n" + made.steps + "\n";
+                const bool busy = says(made.error, { "429", "Too Many Requests" });
+                if (made.ok || attempt == (busy ? 3 : 1))
+                    break;
+                const int wait = busy ? 30 * (attempt + 1) : 3;
+                if (busy)
+                    say(dialog, alive, "The site asked for a pause. Trying again in " + std::to_string(wait) + " seconds");
+                for (int second = 0; second < wait && !cancel->load(); second++)
+                    std::this_thread::sleep_for(std::chrono::seconds(1));
+            }
+
+            // Kept as it goes: a list this long is worth reading even when
+            // the app did not live to finish it
+            files::writeFile(paths::join(paths::logsDir(), "set.txt"), trail);
+
+            const bool leads = part.titleId.empty() || seen.insert(part.titleId).second;
             if (made.ok)
             {
-                done++;
                 recent::remember(recent::nameOfFile(part.filename), coverIdOf(part.filename));
+                continue;
             }
-            else
-                failures += part.title + ": " + made.error + "\n";
+            left.push_back(part);
+            failures += part.title + ": " + (made.error.empty() ? "stopped" : made.error) + "\n";
+            if (leads && !part.titleId.empty())
+                missing.insert(part.titleId);
+            cutOff = says(made.error, { "certificate", "resolve host", "Couldn't connect", "Could not connect" });
         }
-        files::writeFile(paths::join(paths::logsDir(), "set.txt"), trail);
         relay::app::keepAwake(false);
         relay::job::finished();
 
-        aurore::sync([dialog, alive, cancel, done, failures, total = parts.size(), onDone]()
+        aurore::sync([dialog, alive, cancel, cutOff, failures, left, total = parts.size(), onDone]()
             {
             if (*alive)
             {
                 *alive = false;
                 dialog->close();
             }
-            if (!failures.empty())
-                notify("Some of it did not go in", failures + "\n" + std::to_string(done) + " of " +
-                                                       std::to_string(total) + " installed.");
+            const std::string done = std::to_string(total - left.size()) + " of " + std::to_string(total);
+            if (cutOff)
+                notify("The site could not be reached", "Stopped there, with " + done + " installed.\n\n" + failures);
+            else if (cancel->load())
+                toast("Stopped, with " + done + " installed");
+            else if (!failures.empty())
+                notify("Some of it did not go in", failures + "\n" + done + " installed.");
             else
-                toast(cancel->load() ? "Stopped after " + std::to_string(done) + " of " + std::to_string(total)
-                                     : "Everything is installed");
+                toast("Everything is installed");
             if (onDone)
-                onDone(); }); });
+                onDone(left); }); });
 }
 
 } // namespace relay::ui

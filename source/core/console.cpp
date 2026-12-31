@@ -4,6 +4,8 @@
 #include "core/console.hpp"
 
 #include <cstdio>
+#include <ctime>
+#include <string>
 
 #ifdef __SWITCH__
 #include <switch.h>
@@ -80,6 +82,27 @@ std::string deviceHeaderProblem(const std::string& host)
         return "this console's device id could not be read";
 #endif
     return "";
+}
+
+std::string clockProblem()
+{
+    // This build cannot be running before it was made. A day of slack, for a
+    // build machine and a console on different sides of midnight
+    std::tm made  = {};
+    char month[4] = {};
+    std::sscanf(__DATE__, "%3s %d %d", month, &made.tm_mday, &made.tm_year);
+    made.tm_mon = static_cast<int>(std::string("JanFebMarAprMayJunJulAugSepOctNovDec").find(month)) / 3;
+    made.tm_year -= 1900;
+
+    const std::time_t now = std::time(nullptr);
+    if (now >= std::mktime(&made) - 24 * 60 * 60)
+        return "";
+
+    char today[40] = {};
+    std::strftime(today, sizeof(today), "%d %B %Y", std::localtime(&now));
+    return "The console thinks it is " + std::string(today) + ". Secure sites cannot be trusted by a clock that "
+           "is this far back, so nothing can be fetched.\n\nSet the date in System Settings, under System, then "
+           "Date and Time, and start Relay NX again.";
 }
 
 Identity identity()

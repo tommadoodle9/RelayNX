@@ -8,8 +8,10 @@
 #include "core/files.hpp"
 #include "core/http.hpp"
 #include "core/install.hpp"
+#include "core/job.hpp"
 #include "core/console.hpp"
 #include "core/package.hpp"
+#include "core/picks.hpp"
 #include "core/recent.hpp"
 #include "core/titles.hpp"
 #include "core/covers.hpp"
@@ -20,6 +22,7 @@
 
 #include <algorithm>
 #include <map>
+#include <set>
 
 namespace relay::ui
 {
@@ -753,13 +756,31 @@ class CatalogView : public aurore::Box
             return;
         }
         game.picked = !game.picked;
+        this->keepPicked();
         this->showPicked();
+    }
+
+    void keepPicked()
+    {
+        std::set<std::string> ids;
+        for (const Game& game : this->games)
+            if (game.picked && !game.id.empty())
+                ids.insert(game.id);
+        picks::keep(this->source_.url, ids);
+    }
+
+    static std::string gameIdOf(const sources::Item& item)
+    {
+        const uint64_t id = item.titleId.empty() ? titles::idInName(item.filename)
+                                                 : std::strtoull(item.titleId.c_str(), nullptr, 16);
+        return id == 0 ? "" : titles::hexOf(titles::baseOf(id));
     }
 
     void clearPicked()
     {
         for (Game& game : this->games)
             game.picked = false;
+        this->keepPicked();
         this->showPicked();
     }
 
@@ -822,6 +843,11 @@ class CatalogView : public aurore::Box
     /// How much of each ticked game to take, then all of it as one job
     void askInstallPicked()
     {
+        if (job::current().active)
+        {
+            toast("Something is still installing. Your selection is kept for when it is done");
+            return;
+        }
         std::vector<sources::Item> everything;
         std::vector<sources::Item> updated;
         std::vector<sources::Item> bare;
@@ -864,9 +890,25 @@ class CatalogView : public aurore::Box
                                                    files::human(free) + " free. Take a few off and try again.");
                     return;
                 }
-                if (*alive)
-                    this->clearPicked();
-                installSet(name, parts);
+
+                // Each game keeps its tick until it is in, on the card as on
+                // the screen: whatever goes wrong, the choosing is not lost
+                installSet(name, parts, [this, alive, url = this->source_.url, parts](const std::vector<sources::Item>& left)
+                    {
+                    std::set<std::string> still;
+                    for (const sources::Item& item : left)
+                        still.insert(gameIdOf(item));
+                    std::set<std::string> kept = picks::of(url);
+                    for (const sources::Item& item : parts)
+                        if (!still.contains(gameIdOf(item)))
+                            kept.erase(gameIdOf(item));
+                    picks::keep(url, kept);
+                    if (!*alive)
+                        return;
+                    for (Game& game : this->games)
+                        if (!game.id.empty())
+                            game.picked = kept.contains(game.id);
+                    this->showPicked(); });
             };
         };
 
@@ -992,9 +1034,7 @@ class CatalogView : public aurore::Box
         for (size_t i = 0; i < this->all.size(); i++)
         {
             const sources::Item& item = this->all[i];
-            const uint64_t named      = item.titleId.empty() ? titles::idInName(item.filename)
-                                                             : std::strtoull(item.titleId.c_str(), nullptr, 16);
-            const std::string id      = named == 0 ? "" : titles::hexOf(titles::baseOf(named));
+            const std::string id      = gameIdOf(item);
 
             size_t at = this->games.size();
             if (const auto found = id.empty() ? known.end() : known.find(id); found != known.end())
@@ -1010,9 +1050,13 @@ class CatalogView : public aurore::Box
                 game.name = item.titleId.empty() ? recent::nameOfFile(item.title) : item.title;
             game.parts.push_back(i);
         }
+        const std::set<std::string> kept = picks::of(this->source_.url);
         for (Game& game : this->games)
+        {
             std::stable_sort(game.parts.begin(), game.parts.end(), [this](size_t left, size_t right)
                 { return partOf(this->all[left]) < partOf(this->all[right]); });
+            game.picked = kept.contains(game.id);
+        }
     }
 
     void filter()
@@ -1090,9 +1134,16 @@ class CatalogView : public aurore::Box
             const bool refused = this->error.find("401") != std::string::npos || this->error.find("403") != std::string::npos;
             const bool dbiOnly = http::host(this->source_.url).find("dbi.ultranx") != std::string::npos;
 
+            const std::string clock = console::clockProblem();
             Row note;
             note.note = true;
-            if (!this->search.empty())
+            if (!this->error.empty() && !clock.empty())
+            {
+                note.glyph  = "timer";
+                note.title  = "The console's clock is wrong";
+                note.detail = clock;
+            }
+            else if (!this->search.empty())
             {
                 note.glyph  = "info";
                 note.title  = "Nothing called “" + this->search + "”";

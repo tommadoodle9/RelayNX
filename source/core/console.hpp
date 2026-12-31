@@ -32,4 +32,9 @@ std::string deviceHeaderFor(const std::string& host);
 /// header was built. A blanked serial or device id is the usual answer.
 std::string deviceHeaderProblem(const std::string& host);
 
+/// Why secure sites will refuse this console, in words — empty when its clock
+/// is believable. A site's certificate has a first day, and a console whose
+/// clock fell back to before it sees every site as not to be trusted.
+std::string clockProblem();
+
 } // namespace relay::console

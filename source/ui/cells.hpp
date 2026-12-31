@@ -206,7 +206,9 @@ void download(const std::string& url, const std::string& name = "", uint64_t siz
 std::vector<std::string> headersFor(const std::string& url);
 
 /// Installs several packages one after the other, as one job with one dialog:
-/// a game, its update and its add-ons. `onDone` runs once all were tried.
-void installSet(const std::string& title, const std::vector<sources::Item>& parts, std::function<void()> onDone = {});
+/// a game, its update and its add-ons. `onDone` is handed the ones that are
+/// not in at the end, whether they failed or were never reached.
+void installSet(const std::string& title, const std::vector<sources::Item>& parts,
+    std::function<void(const std::vector<sources::Item>& left)> onDone = {});
 
 } // namespace relay::ui

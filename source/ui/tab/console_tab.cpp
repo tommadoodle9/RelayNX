@@ -218,8 +218,13 @@ void ConsoleTab::findUpdates()
                        "contents are already on the card.",
                 "Install all", [wanted]()
                 {
-                installSet("Updates", wanted, []()
-                    { relay::files::remove(relay::paths::join(relay::paths::cacheDir(), "updates.tsv")); });
+                installSet("Updates", wanted, [](const std::vector<relay::sources::Item>& left)
+                    {
+                    // What the library still colours as waiting
+                    std::string waiting;
+                    for (const relay::sources::Item& item : left)
+                        waiting += item.titleId + "\n";
+                    relay::files::writeFile(relay::paths::join(relay::paths::cacheDir(), "updates.tsv"), waiting); });
                 });
             });
         });

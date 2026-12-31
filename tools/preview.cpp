@@ -180,6 +180,19 @@ int tour(aurore::test::Harness& harness, const std::string& folder)
         shot("21-picked-first-page");
         harness.tap(aurore::BUTTON_B);
         shot("22-picked-cleared");
+
+        // Ticked, tried, refused: the ticks have to outlive it, and leaving
+        harness.tap(aurore::BUTTON_X);
+        harness.tap(aurore::BUTTON_START);
+        breathe(harness, 5);
+        harness.tap(aurore::BUTTON_A);
+        breathe(harness, 260);
+        shot("24-set-failed");
+        harness.tap(aurore::BUTTON_A);
+        breathe(harness, 5);
+        shot("25-still-picked");
+        harness.tap(aurore::BUTTON_B);
+        harness.tap(aurore::BUTTON_X);
         harness.tap(aurore::BUTTON_Y);
         breathe(harness, 5);
         shot("16-catalogue-search");
