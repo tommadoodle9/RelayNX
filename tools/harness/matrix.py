@@ -741,6 +741,33 @@ def R3_changed_under_resume():
 
 
 @case
+def D5_too_many_requests():
+    c = Case("D5_too_many_requests", "the site answers 429 with a line of JSON",
+        "the refusal is reported as one, not read as the start of a package")
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    import threading
+
+    class Refuse(BaseHTTPRequestHandler):
+        def do_GET(self):
+            body = b'{"detail":"Too Many Requests"}'
+            self.send_response(429)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *_):
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Refuse)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        c.harness({"RELAY_PREVIEW_PREFLIGHT": f"http://127.0.0.1:{server.server_port}/base|{c.dir}"})
+        assert "429" in c.err and "Too Many Requests" in c.err, c.err[-400:]
+    finally:
+        server.shutdown()
+
+
+@case
 def P1_preflight_skips():
     c = Case("P1_preflight_skips", "the preflight after a successful install",
         "every content of the package is on the card, so nothing is fetched again")

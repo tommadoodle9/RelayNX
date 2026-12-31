@@ -389,6 +389,15 @@ bool fetchRange(const std::string& url, uint64_t offset, uint64_t length,
             *error = "the server answered " + std::to_string(code) + ": it wants credentials";
         return false;
     }
+    if (code >= 400)
+    {
+        // The page that says no is not the file: handed on as bytes, "too many
+        // requests" reads as a broken package
+        if (error)
+            *error = "the server answered " + std::to_string(code) + ": " + out.substr(0, 160);
+        out.clear();
+        return false;
+    }
     return !out.empty();
 }
 

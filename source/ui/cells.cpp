@@ -1322,7 +1322,8 @@ void installSet(const std::string& title, const std::vector<sources::Item>& part
         std::string trail;
         std::set<std::string> seen;    // the titles tried so far
         std::set<std::string> missing; // the ones whose first part failed
-        bool cutOff = false;           // the site itself is out of reach
+        bool cutOff  = false;          // the site itself is out of reach
+        bool limited = false;          // or has had enough of us for now
 
         const auto says = [](const std::string& error, std::initializer_list<const char*> words)
         {
@@ -1386,12 +1387,15 @@ void installSet(const std::string& title, const std::vector<sources::Item>& part
             failures += part.title + ": " + (made.error.empty() ? "stopped" : made.error) + "\n";
             if (leads && !part.titleId.empty())
                 missing.insert(part.titleId);
-            cutOff = says(made.error, { "certificate", "resolve host", "Couldn't connect", "Could not connect" });
+            // Still asked to wait after several minutes: every game after this
+            // one would only be another request it does not want
+            limited = says(made.error, { "429", "Too Many Requests" });
+            cutOff  = limited || says(made.error, { "certificate", "resolve host", "Couldn't connect", "Could not connect" });
         }
         relay::app::keepAwake(false);
         relay::job::finished();
 
-        aurore::sync([dialog, alive, cancel, cutOff, failures, left, total = parts.size(), onDone]()
+        aurore::sync([dialog, alive, cancel, cutOff, limited, failures, left, total = parts.size(), onDone]()
             {
             if (*alive)
             {
@@ -1399,7 +1403,11 @@ void installSet(const std::string& title, const std::vector<sources::Item>& part
                 dialog->close();
             }
             const std::string done = std::to_string(total - left.size()) + " of " + std::to_string(total);
-            if (cutOff)
+            if (limited)
+                notify("The site has asked for a break",
+                    "It says there have been too many downloads for now, so Relay NX stopped, with " + done +
+                        " installed. Whatever was selected still is. Leave it a few hours before trying again.");
+            else if (cutOff)
                 notify("The site could not be reached", "Stopped there, with " + done + " installed.\n\n" + failures);
             else if (cancel->load())
                 toast("Stopped, with " + done + " installed");
