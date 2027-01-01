@@ -52,10 +52,24 @@ void startServices()
 #endif
 }
 
+std::FILE* logFile = nullptr;
+
+void closeLog()
+{
+    if (!logFile)
+        return;
+    aurore::Logger::setLogOutput(stdout);
+    std::fclose(logFile);
+    logFile = nullptr;
+}
+
 void stopServices()
 {
 #ifdef __SWITCH__
     keepAwake(false);
+    // Before the card goes: a log still open then is closed on the way out
+    // through a file system that is no longer there
+    closeLog();
     accountExit();
     nsExit();
     ncmExit();
@@ -89,7 +103,6 @@ void keepAwake(bool on)
 namespace
 {
 
-std::FILE* logFile = nullptr;
 
 void openLog()
 {

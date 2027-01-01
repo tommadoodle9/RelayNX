@@ -529,9 +529,9 @@ titles::Part partOf(const sources::Item& item)
 {
     // The catalogue files every part under the game's id and says which part
     // it is in the title; a shop says it with the id in the file's name
-    if (item.title.ends_with(" — update") || item.filename.find("] update.") != std::string::npos)
+    if (sources::isUpdate(item))
         return titles::Part::Update;
-    if (item.title.find(" — DLC") != std::string::npos || item.filename.find("[DLC") != std::string::npos)
+    if (sources::isAddOn(item))
         return titles::Part::AddOn;
     const uint64_t id = titles::idInName(item.filename);
     return id == 0 ? titles::Part::Game : titles::partOf(id);
@@ -998,9 +998,7 @@ class CatalogView : public aurore::Box
 
         // Only a catalogue is read whole: a game page, a folder listing or a
         // catalog.json answers in one request
-        const std::string where = lowerCase(source.url);
-        const bool whole = lowerCase(source.adapter) == "ultranx" || where.find("api.ultranx") != std::string::npos ||
-                           (where.size() > 6 && where.substr(where.size() - 6) == "/games");
+        const bool whole = sources::isCatalogue(source);
 
         aurore::async([this, alive = this->alive, source, refresh, whole]()
             {
@@ -1261,7 +1259,7 @@ class CatalogView : public aurore::Box
             for (size_t i = 1; i < parts.size() && i < 24; i++)
             {
                 const bool update = partOf(parts[i]) == titles::Part::Update;
-                std::string name  = update ? "Just the update" : addOnName(parts[i].filename);
+                std::string name  = update ? "Just the update" : sources::addOnName(parts[i].filename);
                 if (name.empty())
                     name = "Add-on " + std::to_string(number + 1);
                 number += !update;
@@ -1295,15 +1293,6 @@ class CatalogView : public aurore::Box
         if (addOns > 0)
             about += (about.empty() ? "Comes with " : " and ") + count(addOns, "add-on", "add-ons");
         ::ui::pick_actions(game.name, choices, about);
-    }
-
-    /// "Cuphead [DLC The Delicious Last Course][0100…].nsz" is what is
-    /// between the brackets, after DLC
-    static std::string addOnName(const std::string& file)
-    {
-        const size_t open  = file.find("[DLC ");
-        const size_t close = open == std::string::npos ? open : file.find(']', open);
-        return close == std::string::npos ? std::string() : file.substr(open + 5, close - open - 5);
     }
 
     Source source_;

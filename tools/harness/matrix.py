@@ -392,6 +392,21 @@ def I2e_refile():
 
 
 @case
+def I2f_missing_parts():
+    c = Case("I2f_missing_parts", "a game with its update and one add-on, against a catalogue with more",
+        "only what is not here or is older here, the update first")
+    install_parts(c, "plain.nsp", "update.nsp", "addon.nsp")
+
+    def missing(update):
+        c.harness({"RELAY_PREVIEW_MISSING": os.path.join(c.dir, "ncm"), "RELAY_PREVIEW_MISSING_UPDATE": update})
+        return [line[9:] for line in c.err.splitlines() if line.startswith("missing: ")]
+
+    extras = ["Game [DLC Not here][0100000000011002][v0].nsz", "Game [DLC Newer][0100000000011001][v65536].nsz"]
+    assert missing("v196608") == extras, missing("v196608")
+    assert missing("v262144") == ["Game [0100000000010000] update.nsp"] + extras, missing("v262144")
+
+
+@case
 def I3_rerun_skips():
     c = Case("I3_rerun_skips", "installing the same package twice",
         "the second run writes nothing and asks the content manager what is already there")

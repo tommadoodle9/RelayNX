@@ -114,6 +114,12 @@ bool fetchRange(const std::string& url, uint64_t offset, uint64_t length,
     const std::vector<std::string>& headers, std::string& out, std::string* error = nullptr,
     long* status = nullptr, int hops = 0);
 
+/// The same range handed over as it arrives, for as long as `take` answers
+/// true. It may hold the transfer up by not answering. False with `error` when
+/// the range did not arrive whole; what did arrive was handed over.
+bool streamRange(const std::string& url, uint64_t offset, uint64_t length, const std::vector<std::string>& headers,
+    const std::function<bool(const char* bytes, size_t size)>& take, std::string& error);
+
 /// A form POST (application/x-www-form-urlencoded) on the shared cookie jar:
 /// a site that signs you in with a plain form needs nothing more.
 Response postForm(const std::string& url, const std::string& body, const std::vector<std::string>& headers = {},

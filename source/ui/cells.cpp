@@ -1369,10 +1369,12 @@ void installSet(const std::string& title, const std::vector<sources::Item>& part
                 if (made.ok || attempt == (busy ? 3 : 1))
                     break;
                 const int wait = busy ? 30 * (attempt + 1) : 3;
-                if (busy)
-                    say(dialog, alive, "The site asked for a pause. Trying again in " + std::to_string(wait) + " seconds");
-                for (int second = 0; second < wait && !cancel->load(); second++)
+                for (int second = wait; second > 0 && !cancel->load(); second--)
+                {
+                    say(dialog, alive, (busy ? "The site asked for a pause. Trying again in " : "That did not work. Trying again in ") +
+                                           std::to_string(second) + " s");
                     std::this_thread::sleep_for(std::chrono::seconds(1));
+                }
             }
 
             // Kept as it goes: a list this long is worth reading even when
@@ -1387,7 +1389,7 @@ void installSet(const std::string& title, const std::vector<sources::Item>& part
             }
             left.push_back(part);
             failures += part.title + ": " + (made.error.empty() ? "stopped" : made.error) + "\n";
-            if (leads && !part.titleId.empty())
+            if (leads && !part.titleId.empty() && !sources::isUpdate(part) && !sources::isAddOn(part))
                 missing.insert(part.titleId);
             // Still asked to wait after several minutes: every game after this
             // one would only be another request it does not want

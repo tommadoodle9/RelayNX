@@ -4,6 +4,7 @@
 #include "core/install.hpp"
 
 #include "core/ahead.hpp"
+#include "core/titles.hpp"
 
 #include "core/http.hpp"
 #include "core/keys.hpp"
@@ -1544,6 +1545,28 @@ int repairRecords(std::string& report)
     return removed;
 }
 
+std::map<uint64_t, uint32_t> installedVersions()
+{
+    std::map<uint64_t, uint32_t> versions;
+#ifdef __SWITCH__
+    std::vector<NsApplicationRecord> records(512);
+    s32 listed = 0;
+    if (R_FAILED(nsListApplicationRecord(records.data(), static_cast<s32>(records.size()), 0, &listed)))
+        return versions;
+    for (s32 i = 0; i < listed; i++)
+    {
+        const std::vector<RecordEntry> parts = installedParts(records[static_cast<size_t>(i)].application_id);
+        if (!parts.empty() && parts.front().key.type == META_APPLICATION)
+            for (const RecordEntry& part : parts)
+                versions[part.key.id] = part.key.version;
+    }
+#else
+    for (const relay::titles::Title& title : relay::titles::applications())
+        versions[title.id] = 0;
+#endif
+    return versions;
+}
+
 int refileUpdates(std::string& report)
 {
     int fixed = 0;
@@ -1689,7 +1712,11 @@ Installed installFromUrl(const std::string& url, const std::vector<std::string>&
 
     // Unpacking on one core, fetching on another, the interface on its own
     relay::http::OnCore apart(1);
-    relay::http::Ahead ahead(url, headers, std::move(files));
+    relay::http::Ahead ahead(url, headers, std::move(files), [&progress](int seconds)
+        {
+        if (progress)
+            progress(seconds > 0 ? "The site has stopped answering. Trying again in " + std::to_string(seconds) + " s"
+                                 : std::string("Carrying on")); });
 
     using Clock      = std::chrono::steady_clock;
     const auto began = Clock::now();

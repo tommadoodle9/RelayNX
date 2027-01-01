@@ -5,10 +5,13 @@
 
 #pragma once
 
-#include <atomic>
+#include <condition_variable>
 #include <cstdint>
-#include <future>
+#include <deque>
+#include <functional>
+#include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace relay::http
@@ -24,37 +27,48 @@ class Ahead
         uint64_t size = 0;
     };
 
-    Ahead(std::string url, std::vector<std::string> headers, std::vector<Span> files);
+    Ahead(std::string url, std::vector<std::string> headers, std::vector<Span> files,
+        std::function<void(int seconds)> onWait = {});
     ~Ahead();
 
     bool read(uint64_t at, std::vector<unsigned char>& out, size_t length);
 
     /// Why the last read failed
-    const std::string& problem() const { return this->why; }
+    std::string problem() const;
     /// Seconds spent with nothing to do but wait for the server
     double waited() const { return this->idle; }
 
   private:
-    struct Chunk
+    struct Block
     {
         uint64_t at = 0;
-        bool ok     = false;
         std::string bytes;
-        std::string error;
     };
 
-    Chunk fetch(uint64_t at) const;
     uint64_t endOf(uint64_t at) const;
-    bool advance(uint64_t at);
+    bool start(uint64_t at);
+    void halt();
+    void run();
+    bool take(const char* bytes, size_t size);
 
     std::string url;
     std::vector<std::string> headers;
     std::vector<Span> files;
+    std::function<void(int seconds)> onWait;
     uint64_t total = 0;
-    Chunk now;
-    std::future<Chunk> next;
-    std::atomic<bool> stop { false };
+
+    // Shared with the fetching thread, under `lock`
+    mutable std::mutex lock;
+    std::condition_variable moved;
+    std::deque<Block> blocks;
+    uint64_t arrived = 0; ///< everything before this is here
+    uint64_t end     = 0; ///< where the transfer in hand stops
+    uint64_t wanted  = 0; ///< how far the reader is
+    bool stop        = false;
+    bool failed      = false;
     std::string why;
+
+    std::thread worker;
     double idle = 0.0;
 };
 

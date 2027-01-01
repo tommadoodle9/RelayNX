@@ -15,6 +15,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -152,6 +153,10 @@ std::string describeEntry(uint64_t titleId);
 /// opened and nothing in the console's own menus explains it. Returns how many
 /// were taken out; `report` names them.
 int repairRecords(std::string& report);
+
+/// Every game installed here with its update and its add-ons, each by its own
+/// title id, and its version. A game card is not installed.
+std::map<uint64_t, uint32_t> installedVersions();
 
 /// Files again every game whose record leaves out an update or an add-on that
 /// is installed, and brings down a launch version nothing here can meet.

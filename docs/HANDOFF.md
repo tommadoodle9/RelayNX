@@ -54,10 +54,12 @@ The `.nro` goes in `switch/` on the card.
   range requests writing a file; `downloadStream()` is the ordered pipeline
   (workers claim chunks, bounded ring, consumer called in order on the calling
   thread) that the installer uses.
-- `source/core/ahead.cpp` — how a streaming install reads its package: 32 MiB
-  stretches, the next one fetched while this one is unpacked, each on its own
-  core. `fetchRange()` keeps the temporary link a package's address led to, so
-  the site is asked once a package rather than once a stretch.
+- `source/core/ahead.cpp` — how a streaming install reads its package: one
+  transfer per file inside it, on a core of its own, up to 48 MiB ahead of the
+  unpacker and taken up again where it broke. `streamRange()` keeps the
+  temporary link a package's address led to, so the site is asked once.
+- `sources::missingParts()` — what the catalogue has for installed games that
+  is not here, by title id and version. Console, "Find missing updates and DLC".
 - `source/core/ncz.cpp` — `.ncz` (a compressed NCA). `plan()` reads the header,
   section table and block table from a `ByteSource`; `unpack()` decompresses
   forward-only into a `ByteSink`, hashing as it goes and re-encrypting CTR

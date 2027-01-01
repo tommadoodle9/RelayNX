@@ -10,11 +10,14 @@
 #include "core/files.hpp"
 #include "core/http.hpp"
 #include "core/json.hpp"
+#include "core/titles.hpp"
 
 #include <algorithm>
 #include <cctype>
 #include <cstring>
+#include <cstdlib>
 #include <ctime>
+#include <set>
 
 namespace relay::sources
 {
@@ -1126,6 +1129,77 @@ SignIn signIn(const std::string& base, const std::string& username, const std::s
     result.authorization    = "Authorization: " + type + " " + token->asString();
     result.ok               = true;
     return result;
+}
+
+bool isCatalogue(const Source& source)
+{
+    const std::string where = lower(source.url);
+    return lower(source.adapter) == "ultranx" || where.find("api.ultranx") != std::string::npos ||
+           (where.size() > 6 && where.substr(where.size() - 6) == "/games");
+}
+
+bool isUpdate(const Item& item)
+{
+    return item.title.ends_with(" — update") || item.filename.find("] update.") != std::string::npos;
+}
+
+bool isAddOn(const Item& item)
+{
+    return item.title.find(" — DLC") != std::string::npos || item.filename.find("[DLC") != std::string::npos;
+}
+
+std::string addOnName(const std::string& file)
+{
+    const size_t open  = file.find("[DLC ");
+    const size_t close = open == std::string::npos ? open : file.find(']', open);
+    return close == std::string::npos ? std::string() : file.substr(open + 5, close - open - 5);
+}
+
+std::vector<Item> missingParts(const std::vector<Item>& items, const std::map<uint64_t, uint32_t>& installed)
+{
+    std::vector<Item> missing;
+    std::set<uint64_t> seen;
+    const auto numberAfter = [](const std::string& text, size_t at)
+    { return static_cast<uint32_t>(std::strtoul(text.c_str() + at, nullptr, 10)); };
+
+    for (const Item& item : items)
+    {
+        const uint64_t game = std::strtoull(item.titleId.c_str(), nullptr, 16);
+        if (game == 0 || !installed.contains(game))
+            continue;
+
+        uint64_t id      = 0;
+        uint32_t version = 0;
+        if (isUpdate(item))
+        {
+            id      = game | 0x800;
+            version = item.version.size() > 1 ? numberAfter(item.version, 1) : 0;
+        }
+        else if (isAddOn(item))
+        {
+            // Filed beside a game is not always part of it: an artbook sold on
+            // its own is an application with an id of its own
+            id = titles::idInName(item.filename);
+            if (titles::baseOf(id) != game || titles::partOf(id) != titles::Part::AddOn)
+                continue;
+            if (const size_t at = item.filename.find("[v"); at != std::string::npos)
+                version = numberAfter(item.filename, at + 2);
+        }
+        else
+            continue;
+
+        const auto here = installed.find(id);
+        if ((here == installed.end() || here->second < version) && seen.insert(id).second)
+            missing.push_back(item);
+    }
+
+    // A game at a time, its update first: an add-on may need it
+    std::stable_sort(missing.begin(), missing.end(), [](const Item& left, const Item& right)
+        {
+        const std::string a = lower(left.title.substr(0, left.title.find(" — ")));
+        const std::string b = lower(right.title.substr(0, right.title.find(" — ")));
+        return a != b ? a < b : isUpdate(left) && !isUpdate(right); });
+    return missing;
 }
 
 bool isPackage(const std::string& filename)

@@ -48,6 +48,7 @@
 #include "core/install.hpp"
 #include "core/ncz.hpp"
 #include "core/package.hpp"
+#include "core/sources.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -378,6 +379,30 @@ int main(int, char**)
         report("install", out.ok, "registered=" + std::to_string(out.registered) + " error=" + out.error);
         code = out.ok ? 0 : 1;
         ran  = true;
+    }
+
+    if (const char* where = std::getenv("RELAY_PREVIEW_MISSING"))
+    {
+        setenv("RELAY_FAKE_NCM", where, 1);
+        const auto item = [](const char* title, const char* file, const char* version)
+        {
+            relay::sources::Item one;
+            one.title    = title;
+            one.filename = file;
+            one.version  = version;
+            one.titleId  = "0100000000010000";
+            one.url      = file;
+            return one;
+        };
+        std::vector<relay::sources::Item> items = { item("Game", "Game [0100000000010000].nsz", ""),
+            item("Game — DLC 1", "Game [DLC Here][0100000000011001][v0].nsz", ""),
+            item("Game — DLC 2", "Game [DLC Not here][0100000000011002][v0].nsz", ""),
+            item("Game — DLC 3", "Game [DLC Newer][0100000000011001][v65536].nsz", ""),
+            item("Game — DLC 4", "Artbook [DLC Its own app][0100000000099000][v0].nsz", ""),
+            item("Game — update", "Game [0100000000010000] update.nsp", std::getenv("RELAY_PREVIEW_MISSING_UPDATE")) };
+        for (const relay::sources::Item& one : relay::sources::missingParts(items, relay::install::installedVersions()))
+            std::fprintf(stderr, "missing: %s\n", one.filename.c_str());
+        return 0;
     }
 
     if (const char* where = std::getenv("RELAY_PREVIEW_REFILE"))

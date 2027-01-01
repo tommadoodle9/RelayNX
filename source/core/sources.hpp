@@ -8,6 +8,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -67,6 +68,21 @@ struct SignIn
 /// /en/login), leaving the session in the cookie jar every request shares.
 /// Blocking: run it off the frame.
 SignIn signIn(const std::string& base, const std::string& username, const std::string& password);
+
+/// Whether a source is a catalogue read whole by `catalogue()`, rather than a
+/// listing that answers in one request.
+bool isCatalogue(const Source& source);
+
+/// Which part of a game a catalogue's item is.
+bool isUpdate(const Item& item);
+bool isAddOn(const Item& item);
+/// "Cuphead [DLC The Delicious Last Course][0100…].nsz" is what is between the
+/// brackets, after DLC; "" when the name does not say.
+std::string addOnName(const std::string& file);
+
+/// The updates and add-ons a catalogue has for installed games that are not
+/// installed, or are older here. `installed` is install::installedVersions().
+std::vector<Item> missingParts(const std::vector<Item>& items, const std::map<uint64_t, uint32_t>& installed);
 
 /// The extensions the app treats as a package to download.
 bool isPackage(const std::string& filename);

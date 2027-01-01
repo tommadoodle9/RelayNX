@@ -442,6 +442,117 @@ bool fetchRange(const std::string& url, uint64_t offset, uint64_t length,
     return !out.empty();
 }
 
+namespace
+{
+
+struct Flow
+{
+    CURL* curl = nullptr;
+    const std::function<bool(const char*, size_t)>* take = nullptr;
+    uint64_t left = 0;
+    std::string refusal; ///< what a page that is not the file says
+};
+
+size_t passOn(char* data, size_t size, size_t count, void* user)
+{
+    auto* flow         = static_cast<Flow*>(user);
+    const size_t bytes = size * count;
+    long code          = 0;
+    curl_easy_getinfo(flow->curl, CURLINFO_RESPONSE_CODE, &code);
+    if (code != 206)
+    {
+        if (flow->refusal.size() < 160)
+            flow->refusal.append(data, std::min<size_t>(bytes, 160));
+        return code >= 300 ? bytes : 0; // 200 is the whole file, not this part
+    }
+    if (bytes > flow->left || !(*flow->take)(data, bytes))
+        return 0;
+    flow->left -= bytes;
+    return bytes;
+}
+
+} // namespace
+
+bool streamRange(const std::string& url, uint64_t offset, uint64_t length, const std::vector<std::string>& headers,
+    const std::function<bool(const char*, size_t)>& take, std::string& error)
+{
+    startCurl();
+    std::string target = url;
+    {
+        std::lock_guard<std::mutex> guard(linksLock);
+        if (const auto found = links.find(url); found != links.end())
+            target = found->second;
+    }
+
+    for (int hop = 0; hop < 5; hop++)
+    {
+        CURL* curl = curl_easy_init();
+        if (!curl)
+        {
+            error = "libcurl would not start";
+            return false;
+        }
+        Flow flow { curl, &take, length, {} };
+        std::string location;
+        struct curl_slist* list = nullptr;
+        for (const std::string& header : target == url ? headers : withoutCredentials(headers))
+            list = curl_slist_append(list, header.c_str());
+
+        const std::string range = std::to_string(offset) + "-" + std::to_string(offset + length - 1);
+        curl_easy_setopt(curl, CURLOPT_URL, target.c_str());
+        curl_easy_setopt(curl, CURLOPT_USERAGENT, USER_AGENT);
+        curl_easy_setopt(curl, CURLOPT_RANGE, range.c_str());
+        curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, &passOn);
+        curl_easy_setopt(curl, CURLOPT_WRITEDATA, &flow);
+        curl_easy_setopt(curl, CURLOPT_HEADERFUNCTION, &readLocation);
+        curl_easy_setopt(curl, CURLOPT_HEADERDATA, &location);
+        curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 0L);
+        curl_easy_setopt(curl, CURLOPT_BUFFERSIZE, 256L * 1024L);
+        curl_easy_setopt(curl, CURLOPT_TCP_NODELAY, 1L);
+        curl_easy_setopt(curl, CURLOPT_LOW_SPEED_LIMIT, 1024L);
+        curl_easy_setopt(curl, CURLOPT_LOW_SPEED_TIME, 30L);
+        curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 15L);
+        curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
+        curl_easy_setopt(curl, CURLOPT_IPRESOLVE, CURL_IPRESOLVE_V4);
+        if (list)
+            curl_easy_setopt(curl, CURLOPT_HTTPHEADER, list);
+        useJar(curl);
+        applyTls(curl);
+
+        const CURLcode result = curl_easy_perform(curl);
+        long code             = 0;
+        curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &code);
+        if (list)
+            curl_slist_free_all(list);
+        curl_easy_cleanup(curl);
+
+        if (code >= 300 && code < 400 && !location.empty())
+        {
+            target = resolve(target, location);
+            std::lock_guard<std::mutex> guard(linksLock);
+            links[url] = target;
+            continue;
+        }
+        if (code >= 400)
+        {
+            error = "the server answered " + std::to_string(code) + ": " + flow.refusal;
+            if (target == url)
+                return false;
+            // The temporary link ran out, most likely: ask for another
+            target = url;
+            std::lock_guard<std::mutex> guard(linksLock);
+            links.erase(url);
+            continue;
+        }
+        if (flow.left == 0)
+            return true;
+        error = code == 200 ? "this server does not answer range requests"
+                : result != CURLE_OK ? curl_easy_strerror(result) : "the server sent less than it was asked for";
+        return false;
+    }
+    return false;
+}
+
 std::string cookiesFor(const std::string& where)
 {
     startCurl();

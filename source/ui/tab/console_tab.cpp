@@ -9,6 +9,7 @@
 #include "core/files.hpp"
 #include "core/http.hpp"
 #include "core/install.hpp"
+#include "core/job.hpp"
 #include "core/json.hpp"
 #include "core/saves.hpp"
 #include "core/sources.hpp"
@@ -17,7 +18,9 @@
 #include <aurore/cadran/ui/live_prefs.hpp>
 #include <aurore/cadran/ui/prefs.hpp>
 
+#include <algorithm>
 #include <cstdlib>
+#include <map>
 
 namespace relay::ui
 {
@@ -31,6 +34,154 @@ constexpr int UPDATES_ROW = 2;
 constexpr int UPDATER_ROW = 3;
 constexpr int CRASH_ROW   = 4;
 constexpr int REFILE_ROW  = 5;
+
+/// The games the library colours as having an update waiting
+void rememberWaiting(const std::vector<relay::sources::Item>& missing)
+{
+    std::string waiting;
+    for (const relay::sources::Item& item : missing)
+        if (relay::sources::isUpdate(item))
+            waiting += item.titleId + "\n";
+    relay::files::writeFile(relay::paths::join(relay::paths::cacheDir(), "updates.tsv"), waiting);
+}
+
+/// What the catalogue has for the installed games that they do not: every line
+/// is ticked to begin with, and pressing one leaves it out
+class MissingView : public aurore::Box
+{
+  public:
+    explicit MissingView(std::vector<relay::sources::Item> found)
+        : aurore::Box(aurore::Axis::COLUMN), parts(std::move(found)), ticked(parts.size(), true)
+    {
+        this->setGrow(1);
+        this->header = new PageHeader("Missing updates and DLC", "");
+        this->go     = new Pill("download", "", [this]() { this->install(); }, true);
+        this->header->addAction(this->go);
+        this->addView(this->header);
+
+        this->list = makeList(&this->source);
+        this->addView(this->list);
+        this->setDefaultFocusedIndex(1);
+
+        this->source.onSelect = [this](const Row& row)
+        {
+            if (row.payload < 0 || static_cast<size_t>(row.payload) >= this->ticked.size())
+                return;
+            this->ticked[static_cast<size_t>(row.payload)] = !this->ticked[static_cast<size_t>(row.payload)];
+            this->fill();
+        };
+        this->registerAction("Install selected", aurore::BUTTON_START, [this](aurore::View*)
+            {
+            this->install();
+            return true; });
+        this->fill();
+    }
+
+    ~MissingView() override { *this->alive = false; }
+
+  private:
+    void fill()
+    {
+        this->source.clear();
+        size_t count   = 0;
+        uint64_t bytes = 0;
+        int section    = -1;
+        std::string game;
+        for (size_t i = 0; i < this->parts.size(); i++)
+        {
+            const relay::sources::Item& part = this->parts[i];
+            const std::string name           = part.title.substr(0, part.title.find(" — "));
+            if (section < 0 || name != game)
+                section = this->source.addSection(name);
+            game = name;
+
+            const std::string extra = relay::sources::addOnName(part.filename);
+            Row row;
+            row.title   = relay::sources::isUpdate(part) ? "Update" : extra.empty() ? "DLC" : extra;
+            row.detail  = (relay::sources::isUpdate(part) ? "" : "DLC  ·  ") + relay::files::human(part.size);
+            row.thumb   = part.titleId;
+            row.badge   = this->ticked[i] ? "Selected" : "Left out";
+            row.tone    = this->ticked[i] ? Tone::Ok : Tone::None;
+            row.payload = static_cast<int>(i);
+            this->source.add(section, row);
+            count += this->ticked[i];
+            bytes += this->ticked[i] ? part.size : 0;
+        }
+        if (this->parts.empty())
+        {
+            Row note;
+            note.note   = true;
+            note.glyph  = "check";
+            note.title  = "Nothing is missing";
+            note.detail = "Every game has the updates and DLC the catalogue lists for it.";
+            this->source.add(this->source.addSection(""), note);
+        }
+
+        this->header->setDetail(this->parts.empty() ? "All done"
+                                                    : std::to_string(count) + " of " + std::to_string(this->parts.size()) +
+                                                          " selected  ·  " + relay::files::human(bytes));
+        this->go->setText("Install " + std::to_string(count));
+        if (count == 0)
+            aurore::Application::giveFocus(this->list);
+        this->go->setVisibility(count > 0 ? aurore::Visibility::VISIBLE : aurore::Visibility::GONE);
+        this->list->reloadData();
+    }
+
+    void install()
+    {
+        if (relay::job::current().active)
+        {
+            toast("Something is still installing. Try this again when it is done");
+            return;
+        }
+        std::vector<relay::sources::Item> chosen;
+        std::vector<relay::sources::Item> rest;
+        uint64_t bytes = 0;
+        for (size_t i = 0; i < this->parts.size(); i++)
+        {
+            (this->ticked[i] ? chosen : rest).push_back(this->parts[i]);
+            bytes += this->ticked[i] ? this->parts[i].size : 0;
+        }
+        if (chosen.empty())
+            return;
+        const uint64_t free = relay::files::freeSpace(relay::Config::get().downloadDir);
+        if (free > 0 && bytes > free)
+        {
+            notify("Not enough space", "That is " + relay::files::human(bytes) + ", and the card has " +
+                                           relay::files::human(free) + " free. Leave a few out and try again.");
+            return;
+        }
+
+        installSet("Updates and DLC", chosen, [this, alive = this->alive, chosen, rest](const std::vector<relay::sources::Item>& left)
+            {
+            std::vector<relay::sources::Item> still = rest;
+            still.insert(still.end(), left.begin(), left.end());
+            rememberWaiting(still);
+            if (!*alive)
+                return;
+            std::vector<relay::sources::Item> parts;
+            std::vector<bool> ticked;
+            const auto has = [](const std::vector<relay::sources::Item>& items, const std::string& url)
+            { return std::any_of(items.begin(), items.end(), [&url](const relay::sources::Item& item) { return item.url == url; }); };
+            for (const relay::sources::Item& part : this->parts)
+                if (has(still, part.url))
+                {
+                    parts.push_back(part);
+                    ticked.push_back(has(left, part.url));
+                }
+            this->parts  = std::move(parts);
+            this->ticked = std::move(ticked);
+            this->fill(); });
+    }
+
+    std::vector<relay::sources::Item> parts;
+    std::vector<bool> ticked;
+    ListSource source;
+    RowList* list      = nullptr;
+    PageHeader* header = nullptr;
+    Pill* go           = nullptr;
+    std::shared_ptr<bool> alive = std::make_shared<bool>(true);
+};
 
 } // namespace
 
@@ -68,7 +219,7 @@ void ConsoleTab::reload()
     };
 
     const int health = this->source.addSection("Keep it healthy");
-    add(health, "refresh", "Find updates", "Looks for newer versions of the games you have", UPDATES_ROW);
+    add(health, "refresh", "Find missing updates and DLC", "Compares your games with the catalogue, and you choose", UPDATES_ROW);
     add(health, "tools", "Fix “update required”", "For games that have their update and still ask for it", REFILE_ROW);
     add(health, "shield", "Check for problems", "Finds broken tiles and repairs the ones it can", CHECK_ROW);
     add(health, "check", "Verify every game", "Makes sure no game is missing any of its files", VERIFY_ROW);
@@ -172,87 +323,44 @@ void ConsoleTab::check()
 
 void ConsoleTab::findUpdates()
 {
+    if (relay::job::current().active)
+    {
+        toast("Something is still installing. Try this again when it is done");
+        return;
+    }
     this->busy = true;
-    this->header->setDetail("Asking the catalogue what is newer…");
+    this->header->setDetail("Comparing your games with the catalogue…");
 
     aurore::async([this]()
         {
-        const std::vector<titles::Title> installed = relay::titles::applications();
-
-        std::vector<relay::sources::Item> wanted;
-        std::string error;
-
+        const std::map<uint64_t, uint32_t> installed = relay::install::installedVersions();
+        relay::sources::Catalog catalog;
+        catalog.error = "none of your sources is a catalogue of games";
+        // One catalogue: the others list files, or the same games again
         for (const relay::Source& source : relay::Config::get().sources)
-        {
-            relay::sources::Catalog catalog = relay::sources::catalogue(source, false);
-            if (!catalog.error.empty() && catalog.items.empty())
+            if (relay::sources::isCatalogue(source))
             {
-                error = catalog.error;
-                continue;
+                catalog = relay::sources::catalogue(source, false);
+                break;
             }
+        const std::vector<relay::sources::Item> missing = relay::sources::missingParts(catalog.items, installed);
 
-            for (const relay::sources::Item& item : catalog.items)
-            {
-                if (item.titleId.empty())
-                    continue;
-
-                const bool update = item.title.find("update") != std::string::npos ||
-                                    item.filename.find("update") != std::string::npos;
-                if (!update)
-                    continue;
-
-                for (const titles::Title& title : installed)
-                    if (title.hex() == item.titleId && title.here)
-                    {
-                        wanted.push_back(item);
-                        break;
-                    }
-            }
-        }
-
-        aurore::sync([this, wanted, error]()
+        aurore::sync([this, missing, games = installed.size(), nothing = catalog.items.empty(), error = catalog.error]()
             {
             this->busy = false;
             this->reload();
-
-            // What the check found, for the library to colour: the titles
-            // with something newer waiting, one id a line
+            if (nothing)
             {
-                std::string waiting;
-                for (const relay::sources::Item& item : wanted)
-                    waiting += item.titleId + "\n";
-                relay::files::writeFile(relay::paths::join(relay::paths::cacheDir(), "updates.tsv"), waiting);
-            }
-
-            if (wanted.empty())
-            {
-                notify("Nothing newer",
-                    error.empty() ? "No title on this console has an update waiting in the catalogue."
-                                  : "The catalogue could not be read: " + error);
+                notify("The catalogue could not be read", error);
                 return;
             }
-
-            std::string list;
-            for (size_t i = 0; i < wanted.size() && i < 12; i++)
-                list += "  " + wanted[i].title + "\n";
-            if (wanted.size() > 12)
-                list += "  and " + std::to_string(wanted.size() - 12) + " more\n";
-
-            confirm("Updates waiting",
-                list + "\nInstall all of them? Each one is installed as it arrives, and skipped if its "
-                       "contents are already on the card.",
-                "Install all", [wanted]()
-                {
-                installSet("Updates", wanted, [](const std::vector<relay::sources::Item>& left)
-                    {
-                    // What the library still colours as waiting
-                    std::string waiting;
-                    for (const relay::sources::Item& item : left)
-                        waiting += item.titleId + "\n";
-                    relay::files::writeFile(relay::paths::join(relay::paths::cacheDir(), "updates.tsv"), waiting); });
-                });
-            });
-        });
+            if (games == 0)
+            {
+                notify("No games to check", "The console lists no installed games.");
+                return;
+            }
+            rememberWaiting(missing);
+            pushScreen(new MissingView(missing), "Updates and DLC"); }); });
 }
 
 void ConsoleTab::checkForUpdate()

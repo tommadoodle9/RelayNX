@@ -124,6 +124,17 @@ int tour(aurore::test::Harness& harness, const std::string& folder)
         shot(std::string("08-") + tab);
     }
 
+    openTab(harness, "Console");
+    harness.tap(aurore::BUTTON_RIGHT);
+    harness.tap(aurore::BUTTON_A);
+    breathe(harness, 20);
+    shot("08-missing");
+    harness.tap(aurore::BUTTON_A);
+    harness.tap(aurore::BUTTON_DOWN);
+    shot("08-missing-left-out");
+    harness.tap(aurore::BUTTON_B);
+    shot("08-missing-back");
+
     openTab(harness, "Files");
     harness.tap(aurore::BUTTON_RIGHT);
     harness.tap(aurore::BUTTON_A);
