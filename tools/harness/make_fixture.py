@@ -56,7 +56,7 @@ def nca(name, size, seed):
     return head + body(seed, size - NCA_HEADER)
 
 
-def ncz(nca_bytes):
+def ncz(nca_bytes, section_at=NCA_HEADER):
     """A .ncz around an NCA, in the block shape relay::ncz::plan() reads:
     the NCA header, NCZSECTN with one section over the whole body, NCZBLOCK
     with one zstd frame per 64 KiB block (stored as it is when zstd cannot
@@ -70,7 +70,7 @@ def ncz(nca_bytes):
     out.write(struct.pack("<Q", 1))                       # one section
     # One 0x40 record: offset, size, crypto, then the key at +0x20 and the
     # counter at +0x30
-    out.write(struct.pack("<QQQ", NCA_HEADER, len(plain), 1))  # crypto=none
+    out.write(struct.pack("<QQQ", section_at, len(nca_bytes) - section_at, 1))  # crypto=none
     out.write(b"\0" * 8)                                  # padding to +0x20
     out.write(b"\0" * 16)                                 # key
     out.write(b"\0" * 16)                                 # counter
@@ -104,7 +104,99 @@ def ncz(nca_bytes):
 META_ID = "0100000000010000"
 
 
-def build(path, packed, meta_type="Application", meta_id_text=META_ID, version=65536, seed=100):
+# ---- just enough AES to seal an NCA header, with keys made up here
+
+def _tables():
+    sbox, p, q = [0] * 256, 1, 1
+    while True:
+        p = p ^ ((p << 1) & 0xFF) ^ (0x1B if p & 0x80 else 0)
+        q ^= q << 1
+        q ^= q << 2
+        q ^= q << 4
+        q &= 0xFF
+        if q & 0x80:
+            q ^= 0x09
+        x = q ^ (q << 1 | q >> 7) ^ (q << 2 | q >> 6) ^ (q << 3 | q >> 5) ^ (q << 4 | q >> 4)
+        sbox[p] = (x ^ 0x63) & 0xFF
+        if p == 1:
+            break
+    sbox[0] = 0x63
+    return sbox
+
+
+SBOX = _tables()
+
+
+def aes(key, block):
+    double = lambda v: ((v << 1) ^ (0x1B if v & 0x80 else 0)) & 0xFF
+    keys, rcon = list(key), 1
+    for i in range(16, 176, 4):
+        word = keys[i - 4:i]
+        if i % 16 == 0:
+            word = [SBOX[b] for b in word[1:] + word[:1]]
+            word[0] ^= rcon
+            rcon = double(rcon)
+        keys += [a ^ b for a, b in zip(keys[i - 16:i - 12], word)]
+    state = [a ^ b for a, b in zip(block, keys)]
+    for turn in range(1, 11):
+        state = [SBOX[state[((c + r) % 4) * 4 + r]] for c in range(4) for r in range(4)]
+        if turn < 10:
+            mixed = []
+            for c in range(0, 16, 4):
+                col = state[c:c + 4]
+                every = col[0] ^ col[1] ^ col[2] ^ col[3]
+                mixed += [col[r] ^ every ^ double(col[r] ^ col[(r + 1) % 4]) for r in range(4)]
+            state = mixed
+        state = [a ^ b for a, b in zip(state, keys[turn * 16:turn * 16 + 16])]
+    return bytes(state)
+
+
+HEADER_KEY = bytes(range(1, 33))
+
+
+def seal_header(plain):
+    out = b""
+    for sector in range(0, len(plain), 0x200):
+        tweak = int.from_bytes(aes(HEADER_KEY[16:], (sector // 0x200).to_bytes(16, "big")), "little")
+        for at in range(sector, sector + 0x200, 16):
+            mask = tweak.to_bytes(16, "little")
+            block = bytes(a ^ b for a, b in zip(plain[at:at + 16], mask))
+            out += bytes(a ^ b for a, b in zip(aes(HEADER_KEY[:16], block), mask))
+            tweak = (tweak << 1) ^ ((1 << 128 | 0x87) if tweak >> 127 else 0)
+    return out
+
+
+def pfs0(files):
+    names, rows, data = b"", b"", b""
+    for name, payload in files:
+        rows += struct.pack("<QQII", len(data), len(payload), len(names), 0)
+        names += name.encode() + b"\0"
+        data += payload
+    return b"PFS0" + struct.pack("<III", len(files), len(names), 0) + rows + names + data
+
+
+def build_sealed(path, table):
+    """A package with no XML: its meta only in the .cnmt.nca, whose hash table
+    takes up `table` bytes before the archive."""
+    plain = nca("program.nca", 300000, 77)
+    digest = hashlib.sha256(plain).hexdigest()
+    cnmt = struct.pack("<QIBBHHH", int(META_ID, 16), 65536, 0x80, 0, 0x10, 1, 0).ljust(0x20, b"\0")
+    cnmt += struct.pack("<QII", int(META_ID, 16) + 0x800, 0, 0)
+    cnmt += bytes.fromhex(digest) + bytes.fromhex(digest[:32]) + struct.pack("<IBBBB", len(plain), 0, 0, 1, 0)
+    section = b"\x11" * table + pfs0([("Application.cnmt", cnmt)])
+    section += b"\0" * (-len(section) % 0x200)
+    head = bytearray(0xC00)
+    head[0x200:0x204] = b"NCA3"
+    head[0x240:0x248] = struct.pack("<II", 6, 6 + len(section) // 0x200)
+    head[0x403], head[0x404] = 2, 1
+    head[0x428:0x450] = struct.pack("<IIQQQQ", 0x1000, 2, 0, 0x20, table, len(section) - table)
+    sealed = seal_header(bytes(head)) + section
+    with open(path, "wb") as out:
+        out.write(pfs0([(hashlib.sha256(sealed).hexdigest()[:32] + ".cnmt.nca", sealed), (digest[:32] + ".nca", plain)]))
+    return {"meta": META_ID, "content": digest}
+
+
+def build(path, packed, meta_type="Application", meta_id_text=META_ID, version=65536, seed=100, section_at=NCA_HEADER):
     contents = [
         # type, name, size
         ("Program", "program.nca", 6 * 1024 * 1024 + 12345),
@@ -123,7 +215,7 @@ def build(path, packed, meta_type="Application", meta_id_text=META_ID, version=6
         # own rule, and what the package's file name carries
         cid = digest[:32]
         if packed and kind == "Data":
-            stored = ncz(plain)
+            stored = ncz(plain, section_at)
             files.append((cid + ".ncz", stored))
         else:
             stored = plain
@@ -200,6 +292,16 @@ def main():
     # The same game's update and an add-on, as a catalogue hands them over
     manifest["update.nsp"] = build(os.path.join(args.folder, "update.nsp"), False, "Patch", "0100000000010800", 196608, 110)
     manifest["addon.nsp"] = build(os.path.join(args.folder, "addon.nsp"), False, "AddOnContent", "0100000000011001", 0, 120)
+
+    # Sections that start before, and after, the part that is compressed
+    manifest["early.nsp"] = build(os.path.join(args.folder, "early.nsp"), True, section_at=0xC00)
+    manifest["late.nsp"] = build(os.path.join(args.folder, "late.nsp"), True, section_at=0x4200)
+
+    assert aes(bytes(range(16)), bytes.fromhex("00112233445566778899aabbccddeeff")).hex() == "69c4e0d86a7b0430d8cdb78070b4c55a"
+    for table in (0x200, 0x4000):
+        manifest[f"sealed-{table:x}.nsp"] = build_sealed(os.path.join(args.folder, f"sealed-{table:x}.nsp"), table)
+    with open(os.path.join(args.folder, "made-up.keys"), "w") as out:
+        out.write("header_key = " + HEADER_KEY.hex() + "\n")
 
     # Longer than one stretch of a streaming read, twice over
     big = os.path.join(args.folder, "big.nsp")

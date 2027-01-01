@@ -897,6 +897,30 @@ Plan plan(const std::vector<unsigned char>& head)
         std::memcpy(section.counter, record + 0x30, 16);
     }
 
+    // Only what follows the first 16 KiB is compressed. A small content's first
+    // section can start before that, and its head is in the part kept as it
+    // was; one that starts later leaves a gap, which was never encrypted
+    while (!plan.sections.empty() && plan.sections.front().offset < NCA_HEADER)
+    {
+        Section& first     = plan.sections.front();
+        const uint64_t end = first.offset + first.size;
+        if (end > NCA_HEADER)
+        {
+            first.offset = NCA_HEADER;
+            first.size   = end - NCA_HEADER;
+            break;
+        }
+        plan.sections.erase(plan.sections.begin());
+    }
+    if (!plan.sections.empty() && plan.sections.front().offset > NCA_HEADER)
+    {
+        Section gap = {};
+        gap.offset  = NCA_HEADER;
+        gap.size    = plan.sections.front().offset - NCA_HEADER;
+        gap.crypto  = 1;
+        plan.sections.insert(plan.sections.begin(), gap);
+    }
+
     // The sections have to tile the content from the end of its header, or the
     // bytes would not land where the content expects them
     uint64_t at = NCA_HEADER;
@@ -972,7 +996,7 @@ Plan plan(const ByteSource& source, uint64_t size)
     if (!plan.blocked)
         return plan;
 
-    const unsigned char* fixed = head.data() + TABLE + 8 + plan.sections.size() * 0x40 + 8;
+    const unsigned char* fixed = head.data() + plan.streamAt - 16;
     const unsigned char exponent = fixed[3];
     const uint32_t number        = read32(fixed + 4);
     plan.blocks.decompressedSize = read64(fixed + 8);

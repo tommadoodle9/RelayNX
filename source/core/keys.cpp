@@ -444,7 +444,7 @@ NcaHeader readHeader(const Set& keys, const unsigned char* first, size_t size)
         section.fsType       = plain[fs + 0x002];
         section.hashType     = plain[fs + 0x003];
         section.cryptType    = plain[fs + 0x004];
-        section.hashTableSize = u64(fs + 0x028);
+        section.archiveAt    = u64(fs + 0x040);
         std::memcpy(section.nonce, plain.data() + fs + 0x140, 8);
     }
 

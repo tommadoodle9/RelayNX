@@ -66,7 +66,7 @@ struct NcaHeader
         uint8_t fsType          = 0;
         uint8_t hashType        = 0;
         uint8_t cryptType       = 0; ///< 0 auto, 1 none, 2 xts, 3 ctr
-        uint64_t hashTableSize  = 0; ///< HashData.region0.size
+        uint64_t archiveAt      = 0; ///< HashData.region1.offset: the archive, after its hashes
         uint8_t nonce[8]        = {}; ///< FsHeader + 0x140
     } section[4];
 };

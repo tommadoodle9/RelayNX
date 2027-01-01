@@ -718,25 +718,14 @@ Meta readMetaFromCnmt(const Source& source, const std::string& keysPath)
         return meta;
     }
 
-    // The section is the hash table first, then the archive it describes
-    size_t at = 0;
-    const size_t hint = static_cast<size_t>(std::min<uint64_t>(header.section[0].hashTableSize, section.size()));
-    for (size_t candidate : { hint, size_t(0) })
+    // The section is the hash table first, then the archive it describes. The
+    // header says where the archive starts: most packers put it within the
+    // first few hundred bytes, some round the table up to 16 KiB
+    size_t at = static_cast<size_t>(std::min<uint64_t>(header.section[0].archiveAt, section.size()));
+    if (at + 4 > section.size() || std::memcmp(section.data() + at, "PFS0", 4) != 0)
     {
-        if (candidate + 4 <= section.size() && std::memcmp(section.data() + candidate, "PFS0", 4) == 0)
-        {
-            at = candidate;
-            break;
-        }
-    }
-    if (at == 0 && (section.size() < 4 || std::memcmp(section.data(), "PFS0", 4) != 0))
-    {
-        for (size_t i = 0; i + 4 < section.size() && i < 0x1000; i++)
-            if (std::memcmp(section.data() + i, "PFS0", 4) == 0)
-            {
-                at = i;
-                break;
-            }
+        const unsigned char magic[4] = { 'P', 'F', 'S', '0' };
+        at = static_cast<size_t>(std::search(section.begin(), section.end(), magic, magic + 4) - section.begin());
     }
     if (at + 0x10 > section.size() || std::memcmp(section.data() + at, "PFS0", 4) != 0)
     {

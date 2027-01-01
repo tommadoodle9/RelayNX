@@ -128,6 +128,11 @@ The `.nro` goes in `switch/` on the card.
 - **A file on the card is its content plus 0x4000 bytes**: the console's own
   wrapping. `library.txt` lists the sizes without it.
 
+- **Small DLC come in shapes big games do not.** The archive in a content
+  meta can start 16 KiB in (its offset is at 0x40 of the section header; 0x28 is
+  the hash block size), and a `.ncz` section can start before or after the
+  16 KiB that are never compressed. Both used to be refused.
+
 ## Testing
 
 On Windows, build the `relaynx-harness` and `relaynx-preview` targets as for the

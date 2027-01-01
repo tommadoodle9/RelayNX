@@ -407,6 +407,28 @@ def I2f_missing_parts():
 
 
 @case
+def I2g_section_edges():
+    c = Case("I2g_section_edges", "compressed contents whose first section starts before or after the 16 KiB mark",
+        "both unpack to the digest the meta names")
+    for name in ("early.nsp", "late.nsp"):
+        shutil.rmtree(os.path.join(c.dir, "ncm"), ignore_errors=True)
+        install_parts(c, name)
+        check_contents(c, every_content(manifest(name)))
+
+
+@case
+def I2h_sealed_meta():
+    c = Case("I2h_sealed_meta", "a meta only in its archive, with a short hash table and with one rounded up to 16 KiB",
+        "the archive is found where the header says")
+    shutil.copy(os.path.join(FIXTURES, "made-up.keys"), os.path.join(c.dir, "prod.keys"))
+    for name in ("sealed-200.nsp", "sealed-4000.nsp"):
+        shutil.rmtree(os.path.join(c.dir, "ncm"), ignore_errors=True)
+        install_parts(c, name)
+        digest = manifest(name)["content"]
+        assert c.contents().get(digest[:32]) == digest, name
+
+
+@case
 def I3_rerun_skips():
     c = Case("I3_rerun_skips", "installing the same package twice",
         "the second run writes nothing and asks the content manager what is already there")
