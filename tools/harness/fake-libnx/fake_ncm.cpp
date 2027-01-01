@@ -404,6 +404,11 @@ Result serviceDispatchImpl(Service* service, u32 command, const void* in, size_t
     }
     if (command == 27)
     {
+        u64 title = 0;
+        std::memcpy(&title, in, std::min<size_t>(inSize, 8));
+        char text[24];
+        std::snprintf(text, sizeof(text), "%016llx", static_cast<unsigned long long>(title));
+        ::unlink((root() + "/records/" + text).c_str());
         append("{\"t\":\"record-delete\"}");
         return 0;
     }

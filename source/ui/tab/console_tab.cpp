@@ -220,7 +220,7 @@ void ConsoleTab::reload()
 
     const int health = this->source.addSection("Keep it healthy");
     add(health, "refresh", "Find missing updates and DLC", "Compares your games with the catalogue, and you choose", UPDATES_ROW);
-    add(health, "tools", "Fix “update required”", "For games that have their update and still ask for it", REFILE_ROW);
+    add(health, "tools", "Fix how games are registered", "For “update required”, or a cartridge icon on an installed game", REFILE_ROW);
     add(health, "shield", "Check for problems", "Finds broken tiles and repairs the ones it can", CHECK_ROW);
     add(health, "check", "Verify every game", "Makes sure no game is missing any of its files", VERIFY_ROW);
 
@@ -297,7 +297,7 @@ void ConsoleTab::refile()
             {
             this->busy = false;
             notify(fixed ? "Fixed " + std::to_string(fixed) + (fixed == 1 ? " game" : " games")
-                         : "Every game has its update registered",
+                         : "Every game is registered properly",
                 "Restart the console, then try the game again. What was found is in refile.txt in the logs.");
             this->reload(); }); });
 }

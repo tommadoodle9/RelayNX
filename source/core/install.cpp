@@ -384,6 +384,22 @@ std::string settleLaunchVersion(u64 game, const std::vector<RecordEntry>& parts)
     return said + "\n";
 }
 
+Result deleteApplicationRecord(uint64_t titleId);
+
+/// Whether `one` is among `entries`, in the same version and the same place
+bool listedIn(const RecordEntry& one, const std::vector<RecordEntry>& entries)
+{
+    return std::any_of(entries.begin(), entries.end(), [&one](const RecordEntry& entry)
+        { return entry.key.id == one.key.id && entry.key.version == one.key.version && entry.storage == one.storage; });
+}
+
+/// Whether the record names something that is not installed there: an entry
+/// left by a game card is what draws a cartridge on a game that is on the card
+bool hasStrays(const std::vector<RecordEntry>& filed, const std::vector<RecordEntry>& parts)
+{
+    return !std::all_of(filed.begin(), filed.end(), [&parts](const RecordEntry& one) { return listedIn(one, parts); });
+}
+
 /// Files everything installed of a game under it. An update left out is an
 /// update the console does not know it has: it runs the old version, or asks
 /// for the update and will not start at all
@@ -393,7 +409,15 @@ std::string fileGame(u64 game)
     if (parts.empty() || parts.front().key.type != META_APPLICATION)
         return "application record: left alone, since the game itself is not installed\n";
 
-    std::string said = "application record: " + hexResult(pushApplicationRecord(game, parts));
+    std::string said;
+    std::vector<RecordEntry> filed;
+    if (R_SUCCEEDED(readApplicationRecord(game, filed)) && hasStrays(filed, parts))
+        said = "old record cleared: " + hexResult(deleteApplicationRecord(game)) + "\n";
+
+    Result pushed = pushApplicationRecord(game, parts);
+    if (R_FAILED(pushed))
+        pushed = pushApplicationRecord(game, parts);
+    said += "application record: " + hexResult(pushed);
     for (const RecordEntry& part : parts)
         if (part.key.type != META_ADD_ON)
             said += std::string(part.key.type == META_PATCH ? ", update " : ", game ") + std::to_string(part.key.version);
@@ -1579,13 +1603,19 @@ int refileUpdates(std::string& report)
         std::vector<RecordEntry> filed;
         if (R_FAILED(readApplicationRecord(game, filed)))
             continue;
-        const bool whole = std::all_of(parts.begin(), parts.end(), [&filed](const RecordEntry& part)
-            {
-            return std::any_of(filed.begin(), filed.end(), [&part](const RecordEntry& one)
-                { return one.key.id == part.key.id && one.key.version == part.key.version; }); });
+        const bool whole = !hasStrays(filed, parts) &&
+                           std::all_of(parts.begin(), parts.end(),
+                               [&filed](const RecordEntry& part) { return listedIn(part, filed); });
 
         char id[24];
         std::snprintf(id, sizeof(id), "%016llX", static_cast<unsigned long long>(game));
+        for (const RecordEntry& one : filed)
+        {
+            char line[96];
+            std::snprintf(line, sizeof(line), "  filed %016llX v%u type %u on storage %u\n",
+                static_cast<unsigned long long>(one.key.id), one.key.version, one.key.type, one.storage);
+            report += line;
+        }
         if (whole)
         {
             report += std::string(id) + "\n" + settleLaunchVersion(game, parts);
@@ -1998,6 +2028,8 @@ Installed install(const std::string& path, const std::function<void(const std::s
                                   ", the meta says " + expected.substr(0, 16) + "\n";
                     // The same wrong answer twice is a shape we read wrongly
                     // or a bad file, and the sections are what tells them apart
+                    done.steps += "    unpacked to " + std::to_string(placed) + " bytes, the meta says " +
+                                  std::to_string(content.size) + "\n";
                     for (const relay::ncz::Section& part : plan.sections)
                         done.steps += "    section at " + std::to_string(part.offset) + ", " +
                                       std::to_string(part.size) + " bytes, crypto " + std::to_string(part.crypto) + "\n";

@@ -159,7 +159,7 @@ int repairRecords(std::string& report);
 std::map<uint64_t, uint32_t> installedVersions();
 
 /// Files again every game whose record leaves out an update or an add-on that
-/// is installed, and brings down a launch version nothing here can meet.
+/// is installed or names a part somewhere it is not (a game card, say), and brings down a launch version nothing here can meet.
 /// Returns how many records were filled in; `report` says what was found.
 int refileUpdates(std::string& report);
 

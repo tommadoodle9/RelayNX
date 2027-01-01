@@ -392,6 +392,27 @@ def I2e_refile():
 
 
 @case
+def I2i_cartridge_entry():
+    c = Case("I2i_cartridge_entry", "a record that also places the installed game on a game card",
+        "the old record is cleared and filed again with only what is installed, once")
+    install_parts(c, "plain.nsp", "update.nsp")
+    where = os.path.join(c.dir, "ncm", "records", GAME[0])
+    with open(where, "rb") as handle:
+        whole = handle.read()
+    card = bytearray(whole[:0x18])
+    card[0x10] = 2
+    with open(where, "wb") as handle:
+        handle.write(bytes(card) + whole)
+    c.harness({"RELAY_PREVIEW_REFILE": os.path.join(c.dir, "ncm")})
+    assert "refile: fixed=1" in c.err, c.err[-400:]
+    assert [e for e in c.journal() if e["t"] == "record-delete"], "the old record was not cleared"
+    with open(where, "rb") as handle:
+        assert handle.read() == whole, "the record is not what is installed"
+    c.harness({"RELAY_PREVIEW_REFILE": os.path.join(c.dir, "ncm")})
+    assert "refile: fixed=0" in c.err, c.err[-400:]
+
+
+@case
 def I2f_missing_parts():
     c = Case("I2f_missing_parts", "a game with its update and one add-on, against a catalogue with more",
         "only what is not here or is older here, the update first")
