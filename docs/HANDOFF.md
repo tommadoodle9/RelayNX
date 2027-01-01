@@ -108,8 +108,9 @@ The `.nro` goes in `switch/` on the card.
   console did not know the update was there and could refuse to start the game
   with "update required". Only the update's key draws a cartridge badge, and a
   record under an update's or add-on's own id makes a ghost tile.
-  `refileUpdates()` (Console, "Fix how games are registered"), and clears an entry that places an
-  installed game on a game card, which draws a cartridge on it repairs old records.
+  `refileUpdates()` (Console, "Fix how games are registered") repairs old
+  records, and clears any entry that places an installed game somewhere it is
+  not (a game card, say), which draws a cartridge on it.
 - **`requiredSystemVersion` is written as 0** in the entry (the CNMT claim is
   logged), which is what the console's own entries carry.
 - **FAT32 stops at 4 GB per file** — the card holds 7 GB games because the
