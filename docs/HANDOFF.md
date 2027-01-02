@@ -98,6 +98,11 @@ The `.nro` goes in `switch/` on the card.
 
 ## What bit us (do not repeat)
 
+- **A content that fails its digest check says what it was unpacked as**: its
+  size against the meta's, the file's shape, each section, the header's own
+  section table and the first bytes at each section. `"keep_failed": true` in
+  `config.json` also writes the `.ncz` and the `.nca` it produced to
+  `packages/`, so the file can be examined off the console. Off by default.
 - **Content digests were never parsed** from a package's CNMT (row starts with
   the SHA-256, then the id). Without them nothing is verified.
 - **Tickets were read with `fopen(path)`** — fine for a file, fatal for a

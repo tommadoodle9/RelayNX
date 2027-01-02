@@ -43,6 +43,9 @@ struct Config
     /// How tightly the library's covers sit: "comfortable" (the default) or
     /// "compact", which fits two more across
     std::string gridDensity = "comfortable";
+    /// Keeps a compressed content that failed its digest check on the card, so
+    /// the file itself can be looked at. Off unless the config asks for it
+    bool keepFailed = false;
 
     static Config& get();
 

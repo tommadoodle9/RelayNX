@@ -59,6 +59,18 @@ uint64_t read64(const unsigned char* at)
     return static_cast<uint64_t>(read32(at)) | (static_cast<uint64_t>(read32(at + 4)) << 32);
 }
 
+std::string hexOf(const unsigned char* data, size_t length)
+{
+    std::string out;
+    char pair[3];
+    for (size_t i = 0; i < length; i++)
+    {
+        std::snprintf(pair, sizeof(pair), "%02x", data[i]);
+        out += pair;
+    }
+    return out;
+}
+
 bool listPackage(const std::string& path, std::vector<Entry>& entries, std::string& error)
 {
     FILE* file = std::fopen(path.c_str(), "rb");
@@ -1964,13 +1976,39 @@ Installed install(const std::string& path, const std::function<void(const std::s
             if (fraction)
                 fraction(static_cast<float>(done.registered) / static_cast<float>(meta.contents.size()));
 
+            // A compressed content that does not match its digest can be kept
+            // on the card to be looked at: "keep_failed" in the config
+            const bool keep              = relay::Config::get().keepFailed;
+            const std::string keepPacked = relay::paths::join(relay::paths::downloadsDir(), content.id.substr(0, 32) + ".ncz");
+            const std::string keepPlain  = relay::paths::join(relay::paths::downloadsDir(), content.id.substr(0, 32) + ".nca");
+            FILE* keptPacked             = keep ? std::fopen(keepPacked.c_str(), "wb+") : nullptr;
+            FILE* keptPlain              = keep ? std::fopen(keepPlain.c_str(), "wb+") : nullptr;
+            auto putAway = [&](bool keepIt)
+            {
+                for (FILE* file : { keptPacked, keptPlain })
+                    if (file)
+                        std::fclose(file);
+                keptPacked = nullptr;
+                keptPlain  = nullptr;
+                if (!keepIt)
+                {
+                    relay::files::remove(keepPacked);
+                    relay::files::remove(keepPlain);
+                }
+            };
+
             const uint64_t base = entry->at;
-            relay::ncz::ByteSource where = [&source, base](uint64_t at, size_t length, std::vector<unsigned char>& out, std::string& error)
+            relay::ncz::ByteSource where = [&source, base, keptPacked](uint64_t at, size_t length, std::vector<unsigned char>& out, std::string& error)
             {
                 if (!source.readAt(base + at, out, length))
                 {
                     error = "the package ended early";
                     return false;
+                }
+                if (keptPacked)
+                {
+                    std::fseek(keptPacked, static_cast<long>(at), SEEK_SET);
+                    std::fwrite(out.data(), 1, out.size(), keptPacked);
                 }
                 return true;
             };
@@ -1979,9 +2017,28 @@ Installed install(const std::string& path, const std::function<void(const std::s
             if (!plan.ok)
             {
                 done.steps += "  cannot read the compressed content: " + plan.error + "\n";
+                putAway(false);
                 ncmContentStorageDeletePlaceHolder(&storage, &placeholder);
                 continue;
             }
+
+            // What the content's own header says it is, to read a mismatch by
+            keys::Set dump = keys::load(relay::paths::keysFile());
+            const keys::NcaHeader nca = keys::readHeader(dump, plan.header.data(), plan.header.size());
+
+            // The first bytes at each section, and at each archive in it
+            struct Peek
+            {
+                uint64_t at;
+                unsigned char bytes[16] = {};
+                bool got = false;
+            };
+            std::vector<Peek> peeks;
+            for (const relay::ncz::Section& part : plan.sections)
+                peeks.push_back({ part.offset, {}, false });
+            for (int i = 0; i < 4; i++)
+                if (nca.ok && nca.section[i].present && nca.section[i].archiveAt)
+                    peeks.push_back({ nca.section[i].offset + nca.section[i].archiveAt, {}, false });
 
             uint64_t placed = 0;
             Result wrote    = 0;
@@ -1995,6 +2052,16 @@ Installed install(const std::string& path, const std::function<void(const std::s
                     error = "the console would not take the content";
                     return false;
                 }
+                if (keptPlain)
+                    std::fwrite(data, 1, length, keptPlain);
+                for (Peek& peek : peeks)
+                    if (!peek.got && peek.at >= placed && peek.at < placed + length)
+                    {
+                        const size_t inside = static_cast<size_t>(peek.at - placed);
+                        const size_t take   = std::min<size_t>(16, length - inside);
+                        std::memcpy(peek.bytes, data + inside, take);
+                        peek.got = take == 16;
+                    }
                 placed += length;
                 return true;
             };
@@ -2011,6 +2078,7 @@ Installed install(const std::string& path, const std::function<void(const std::s
             if (!made.ok)
             {
                 done.steps += "  decompress: " + made.error + "\n";
+                putAway(false);
                 ncmContentStorageDeletePlaceHolder(&storage, &placeholder);
                 continue;
             }
@@ -2030,9 +2098,38 @@ Installed install(const std::string& path, const std::function<void(const std::s
                     // or a bad file, and the sections are what tells them apart
                     done.steps += "    unpacked to " + std::to_string(placed) + " bytes, the meta says " +
                                   std::to_string(content.size) + "\n";
+                    done.steps += "    the file is " + std::to_string(entry->size) + " bytes, " +
+                                  (plan.blocked ? std::to_string(plan.blocks.sizes.size()) + " blocks of " +
+                                                      std::to_string(plan.blocks.blockSize) + " making " +
+                                                      std::to_string(plan.blocks.decompressedSize)
+                                                : std::string("one stream")) +
+                                  ", its sections make " + std::to_string(plan.bodySize) + "\n";
                     for (const relay::ncz::Section& part : plan.sections)
                         done.steps += "    section at " + std::to_string(part.offset) + ", " +
                                       std::to_string(part.size) + " bytes, crypto " + std::to_string(part.crypto) + "\n";
+                    if (nca.ok)
+                    {
+                        done.steps += "    header: type " + std::to_string(nca.contentType) + ", size " +
+                                      std::to_string(nca.contentSize) + ", key generation " +
+                                      std::to_string(nca.keyGeneration) + "\n";
+                        for (int i = 0; i < 4; i++)
+                            if (nca.section[i].present)
+                                done.steps += "    header section " + std::to_string(i) + " at " +
+                                              std::to_string(nca.section[i].offset) + ", " +
+                                              std::to_string(nca.section[i].size) + " bytes, fs " +
+                                              std::to_string(nca.section[i].fsType) + ", hash " +
+                                              std::to_string(nca.section[i].hashType) + ", crypto " +
+                                              std::to_string(nca.section[i].cryptType) + ", archive at " +
+                                              std::to_string(nca.section[i].archiveAt) + "\n";
+                    }
+                    else
+                        done.steps += "    header: " + nca.error + "\n";
+                    for (const Peek& peek : peeks)
+                        if (peek.got)
+                            done.steps += "    bytes at " + std::to_string(peek.at) + ": " + hexOf(peek.bytes, 16) + "\n";
+                    if (keptPacked || keptPlain)
+                        done.steps += "    kept " + keepPacked + " and " + keepPlain + "\n";
+                    putAway(true);
                     ncmContentStorageDeletePlaceHolder(&storage, &placeholder);
                     continue;
                 }
@@ -2048,6 +2145,7 @@ Installed install(const std::string& path, const std::function<void(const std::s
             }
             else
                 ncmContentStorageDeletePlaceHolder(&storage, &placeholder);
+            putAway(false);
             continue;
         }
 

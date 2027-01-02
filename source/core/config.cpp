@@ -179,6 +179,8 @@ void Config::load()
     if (const json::Value* density = root.find("grid_density"))
         if (density->isString() && !density->asString().empty())
             this->gridDensity = density->asString();
+    if (const json::Value* keep = root.find("keep_failed"))
+        this->keepFailed = keep->asBool(this->keepFailed);
 
     if (const json::Value* list = root.find("sources"))
     {
@@ -237,6 +239,7 @@ void Config::save() const
     root.set("dbi_path", this->dbiPath);
     root.set("dbi_pass_path", this->dbiPassPath);
     root.set("grid_density", this->gridDensity);
+    root.set("keep_failed", this->keepFailed);
 
     json::Value list = json::Value::makeArray();
     for (const Source& source : this->sources)
