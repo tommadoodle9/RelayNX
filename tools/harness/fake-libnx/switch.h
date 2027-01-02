@@ -186,6 +186,24 @@ typedef struct
 
 typedef struct
 {
+    u8 meta_type;
+    u8 storageID;
+    u8 rights_check;
+    u8 reserved;
+    u32 version;
+    u64 application_id;
+} NsApplicationContentMetaStatus;
+
+typedef struct
+{
+    u64 application_id;
+    u8 unk_x8[0x4];
+    u32 flags;
+    u8 rest[0x40];
+} NsApplicationView;
+
+typedef struct
+{
     u32 state[8];
     u64 length;
     size_t filled;
@@ -261,4 +279,9 @@ inline u32 hosversionGet() { return 0x160000; }
 #define HOSVER_MICRO(version) ((version) & 0xFF)
 
 Result nsListApplicationRecord(NsApplicationRecord* records, s32 count, s32 offset, s32* out);
+Result nsIsGameCardInserted(bool* out);
+Result nsListApplicationIdOnGameCard(u64* ids, s32 count, s32* total);
+Result nsListApplicationContentMetaStatus(u64 application, s32 index, NsApplicationContentMetaStatus* list, s32 count,
+    s32* total);
+Result nsGetApplicationView(NsApplicationView* views, const u64* ids, s32 count);
 Result nsDeleteApplicationEntity(u64 applicationId);

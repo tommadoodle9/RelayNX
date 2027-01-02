@@ -433,6 +433,75 @@ Result avmPushLaunchVersion(u64 application, u32 version)
     return 0;
 }
 
+Result nsIsGameCardInserted(bool* out)
+{
+    *out = std::getenv("RELAY_FAKE_GAME_CARD") != nullptr;
+    return 0;
+}
+
+Result nsListApplicationIdOnGameCard(u64* ids, s32 count, s32* total)
+{
+    *total            = 0;
+    const char* cards = std::getenv("RELAY_FAKE_CARD_TITLES");
+    if (!cards)
+        return 0;
+    std::string text(cards);
+    size_t at = 0;
+    while (at <= text.size())
+    {
+        const size_t comma = text.find(',', at);
+        const std::string one = text.substr(at, comma == std::string::npos ? std::string::npos : comma - at);
+        if (!one.empty() && *total < count)
+            ids[(*total)++] = std::strtoull(one.c_str(), nullptr, 16);
+        if (comma == std::string::npos)
+            break;
+        at = comma + 1;
+    }
+    return 0;
+}
+
+Result nsListApplicationContentMetaStatus(u64 application, s32 index, NsApplicationContentMetaStatus* list, s32 count,
+    s32* total)
+{
+    // The entries the record holds, read back the way the console reports them
+    *total = 0;
+    char text[24];
+    std::snprintf(text, sizeof(text), "%016llx", static_cast<unsigned long long>(application));
+    std::FILE* file = std::fopen((root() + "/records/" + text).c_str(), "rb");
+    if (!file)
+        return 0;
+    unsigned char raw[0x18];
+    s32 seen = 0, written = 0;
+    while (std::fread(raw, 1, sizeof(raw), file) == sizeof(raw))
+    {
+        if (seen++ < index)
+            continue;
+        if (written >= count)
+            break;
+        NsApplicationContentMetaStatus& one = list[written++];
+        one                                 = {};
+        std::memcpy(&one.version, raw + 8, 4);
+        one.meta_type      = raw[0x0C];
+        one.storageID      = raw[0x10];
+        one.application_id = application;
+    }
+    std::fclose(file);
+    *total = seen;
+    return 0;
+}
+
+Result nsGetApplicationView(NsApplicationView* views, const u64* ids, s32 count)
+{
+    const char* flags = std::getenv("RELAY_FAKE_VIEW_FLAGS");
+    for (s32 i = 0; i < count; i++)
+    {
+        views[i]                 = {};
+        views[i].application_id = ids[i];
+        views[i].flags           = flags ? static_cast<u32>(std::strtoul(flags, nullptr, 0)) : 0;
+    }
+    return 0;
+}
+
 Result nsListApplicationRecord(NsApplicationRecord* records, s32 count, s32 offset, s32* out)
 {
     // The records the installer pushed, in the order they were made: the

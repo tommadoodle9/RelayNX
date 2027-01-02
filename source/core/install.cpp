@@ -1596,6 +1596,28 @@ int refileUpdates(std::string& report)
 {
     int fixed = 0;
 #ifdef __SWITCH__
+    {
+        bool card = false;
+        nsIsGameCardInserted(&card);
+        report += std::string("game card: ") + (card ? "inserted" : "not inserted") + "\n";
+        if (card)
+        {
+            u64 on[16] = {};
+            s32 total  = 0;
+            if (R_SUCCEEDED(nsListApplicationIdOnGameCard(on, 16, &total)))
+            {
+                report += "  titles on the card:";
+                for (s32 i = 0; i < total && i < 16; i++)
+                {
+                    char one[20];
+                    std::snprintf(one, sizeof(one), " %016llX", static_cast<unsigned long long>(on[i]));
+                    report += one;
+                }
+                report += "\n";
+            }
+        }
+    }
+
     std::vector<NsApplicationRecord> records(512);
     s32 listed = 0;
     if (R_FAILED(nsListApplicationRecord(records.data(), static_cast<s32>(records.size()), 0, &listed)))
@@ -1608,6 +1630,34 @@ int refileUpdates(std::string& report)
     {
         const u64 game                       = records[static_cast<size_t>(i)].application_id;
         const std::vector<RecordEntry> parts = installedParts(game);
+
+        char id[24];
+        std::snprintf(id, sizeof(id), "%016llX", static_cast<unsigned long long>(game));
+        report += std::string(id) + ":\n";
+
+        // What the console itself says about the game: the parts it sees and
+        // where each one is, and the flags the home menu reads it with. A
+        // cartridge badge on an installed game shows up here
+        {
+            NsApplicationContentMetaStatus statuses[16] = {};
+            s32 total                                   = 0;
+            if (R_SUCCEEDED(nsListApplicationContentMetaStatus(game, 0, statuses, 16, &total)))
+                for (s32 s = 0; s < total && s < 16; s++)
+                {
+                    char line[128];
+                    std::snprintf(line, sizeof(line), "  console sees type %u version %u on storage %u\n",
+                        statuses[s].meta_type, statuses[s].version, statuses[s].storageID);
+                    report += line;
+                }
+            NsApplicationView view = {};
+            if (R_SUCCEEDED(nsGetApplicationView(&view, &game, 1)))
+            {
+                char line[96];
+                std::snprintf(line, sizeof(line), "  console view flags 0x%08x\n", view.flags);
+                report += line;
+            }
+        }
+
         // A game card, or a game that was archived: not ours to touch
         if (parts.empty() || parts.front().key.type != META_APPLICATION)
             continue;
@@ -1619,8 +1669,6 @@ int refileUpdates(std::string& report)
                            std::all_of(parts.begin(), parts.end(),
                                [&filed](const RecordEntry& part) { return listedIn(part, filed); });
 
-        char id[24];
-        std::snprintf(id, sizeof(id), "%016llX", static_cast<unsigned long long>(game));
         for (const RecordEntry& one : filed)
         {
             char line[96];
@@ -1630,11 +1678,11 @@ int refileUpdates(std::string& report)
         }
         if (whole)
         {
-            report += std::string(id) + "\n" + settleLaunchVersion(game, parts);
+            report += settleLaunchVersion(game, parts);
             continue;
         }
-        report += std::string(id) + ": " + std::to_string(filed.size()) + " parts filed, " +
-                  std::to_string(parts.size()) + " installed\n" + fileGame(game);
+        report += "  " + std::to_string(filed.size()) + " parts filed, " + std::to_string(parts.size()) +
+                  " installed\n" + fileGame(game);
         fixed++;
     }
 #else
@@ -1917,6 +1965,10 @@ Installed install(const std::string& path, const std::function<void(const std::s
     // contents back out instead of leaving them behind with no title to hold
     std::vector<NcmContentId> registeredIds;
 
+    // A file in the package that failed its own check: a bad package, which
+    // reads nothing like a base title that is missing
+    bool spoiled = false;
+
     // The manager takes content through a placeholder: it reserves the space,
     // the bytes go in, and only then is it content. Referencing a file does not
     // work — it answers 0x3FE805, which is what sent us here.
@@ -2017,6 +2069,7 @@ Installed install(const std::string& path, const std::function<void(const std::s
             if (!plan.ok)
             {
                 done.steps += "  cannot read the compressed content: " + plan.error + "\n";
+                spoiled = true;
                 putAway(false);
                 ncmContentStorageDeletePlaceHolder(&storage, &placeholder);
                 continue;
@@ -2078,6 +2131,7 @@ Installed install(const std::string& path, const std::function<void(const std::s
             if (!made.ok)
             {
                 done.steps += "  decompress: " + made.error + "\n";
+                spoiled = true;
                 putAway(false);
                 ncmContentStorageDeletePlaceHolder(&storage, &placeholder);
                 continue;
@@ -2092,6 +2146,7 @@ Installed install(const std::string& path, const std::function<void(const std::s
                     c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
                 if (made.hash != expected)
                 {
+                    spoiled = true;
                     done.steps += "  digest mismatch " + content.id.substr(0, 8) + ": got " + made.hash.substr(0, 16) +
                                   ", the meta says " + expected.substr(0, 16) + "\n";
                     // The same wrong answer twice is a shape we read wrongly
@@ -2334,9 +2389,15 @@ Installed install(const std::string& path, const std::function<void(const std::s
         }
         ncmContentStorageClose(&storage);
         ncmContentMetaDatabaseClose(&database);
+        // A file that is not the one the package lists is the package's own
+        // fault, and reads nothing like a base title that is missing
+        if (spoiled)
+            done.error = "one of the files in this package is not the one the package says it is: it did not pass its "
+                         "check, so nothing was installed. The copy on the site is damaged or mixed up — the "
+                         "console is fine";
         // An update carries only what it changes: the rest of its list lives in
         // the game it updates, which is a different message from a bad write
-        if (meta.type == META_PATCH || meta.type == META_ADD_ON)
+        else if (meta.type == META_PATCH || meta.type == META_ADD_ON)
             done.error = std::to_string(done.registered) + " of " + std::to_string(meta.contents.size()) +
                          " contents are in this package. The rest belong to the game itself — install the "
                          "base title first, then this";
