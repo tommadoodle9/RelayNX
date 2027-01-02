@@ -115,7 +115,12 @@ The `.nro` goes in `switch/` on the card.
   record under an update's or add-on's own id makes a ghost tile.
   `refileUpdates()` (Console, "Fix how games are registered") repairs old
   records, and clears any entry that places an installed game somewhere it is
-  not (a game card, say), which draws a cartridge on it.
+  not (a game card, say), which draws a cartridge on it. Its refile.txt also
+  writes what the console itself sees per game —
+  nsListApplicationContentMetaStatus (type, version, storage) and
+  nsGetApplicationView flags — and whether a game card is in the slot and
+  which titles it holds, which is what a cartridge badge on an installed game
+  is read from.
 - **`requiredSystemVersion` is written as 0** in the entry (the CNMT claim is
   logged), which is what the console's own entries carry.
 - **FAT32 stops at 4 GB per file** — the card holds 7 GB games because the
