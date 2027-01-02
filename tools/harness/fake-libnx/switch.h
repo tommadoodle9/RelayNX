@@ -284,4 +284,25 @@ Result nsListApplicationIdOnGameCard(u64* ids, s32 count, s32* total);
 Result nsListApplicationContentMetaStatus(u64 application, s32 index, NsApplicationContentMetaStatus* list, s32 count,
     s32* total);
 Result nsGetApplicationView(NsApplicationView* views, const u64* ids, s32 count);
+
+typedef struct
+{
+    u8 raw[0x4000];
+} NacpStruct;
+
+typedef struct
+{
+    NacpStruct nacp;
+    u8 icon[0x20000];
+} NsApplicationControlData;
+
+typedef enum
+{
+    NsApplicationControlSource_CacheOnly  = 0,
+    NsApplicationControlSource_Storage    = 1,
+    NsApplicationControlSource_StorageOnly = 2,
+} NsApplicationControlSource;
+
+Result nsGetApplicationControlData(NsApplicationControlSource source, u64 id, NsApplicationControlData* buffer, size_t size,
+    u64* actual_size);
 Result nsDeleteApplicationEntity(u64 applicationId);

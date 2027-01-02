@@ -490,6 +490,18 @@ Result nsListApplicationContentMetaStatus(u64 application, s32 index, NsApplicat
     return 0;
 }
 
+Result nsGetApplicationControlData(NsApplicationControlSource source, u64 id, NsApplicationControlData* buffer, size_t size,
+    u64* actual_size)
+{
+    (void)source;
+    (void)id;
+    (void)buffer;
+    (void)size;
+    if (actual_size)
+        *actual_size = 0;
+    return 0;
+}
+
 Result nsGetApplicationView(NsApplicationView* views, const u64* ids, s32 count)
 {
     const char* flags = std::getenv("RELAY_FAKE_VIEW_FLAGS");

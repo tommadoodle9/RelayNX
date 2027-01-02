@@ -121,6 +121,10 @@ The `.nro` goes in `switch/` on the card.
   nsGetApplicationView flags — and whether a game card is in the slot and
   which titles it holds, which is what a cartridge badge on an installed game
   is read from.
+  A game whose view flags carry bit 25 (0x02000000) with no card in the slot —
+  the console's own "cartridge software" mark, Stardew Valley was the only one
+  on this card — is filed again from a deleted record, and the flags before and
+  after are logged.
 - **`requiredSystemVersion` is written as 0** in the entry (the CNMT claim is
   logged), which is what the console's own entries carry.
 - **FAT32 stops at 4 GB per file** — the card holds 7 GB games because the

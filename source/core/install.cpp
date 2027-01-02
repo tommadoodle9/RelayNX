@@ -1634,6 +1634,14 @@ int refileUpdates(std::string& report)
         char id[24];
         std::snprintf(id, sizeof(id), "%016llX", static_cast<unsigned long long>(game));
         report += std::string(id) + ":\n";
+        {
+            char line[96];
+            std::snprintf(line, sizeof(line), "  record event %u, attributes %u, updated %u\n",
+                static_cast<unsigned>(records[static_cast<size_t>(i)].last_event),
+                static_cast<unsigned>(records[static_cast<size_t>(i)].attributes),
+                static_cast<unsigned>(records[static_cast<size_t>(i)].last_updated));
+            report += line;
+        }
 
         // What the console itself says about the game: the parts it sees and
         // where each one is, and the flags the home menu reads it with. A
@@ -1655,7 +1663,26 @@ int refileUpdates(std::string& report)
                 char line[96];
                 std::snprintf(line, sizeof(line), "  console view flags 0x%08x\n", view.flags);
                 report += line;
+                std::string all;
+                const unsigned char* raw = reinterpret_cast<const unsigned char*>(&view);
+                for (size_t b = 0; b < sizeof(view); b++)
+                {
+                    char pair[3];
+                    std::snprintf(pair, sizeof(pair), "%02x", raw[b]);
+                    all += pair;
+                }
+                report += "  console view " + all + "\n";
             }
+
+            static NsApplicationControlData control;
+            u64 controlSize = 0;
+            const Result gotControl = nsGetApplicationControlData(
+                NsApplicationControlSource_Storage, game, &control, sizeof(control), &controlSize);
+            char controlLine[128];
+            std::snprintf(controlLine, sizeof(controlLine), "  control data: %s, %llu bytes, icon %llu\n",
+                hexResult(gotControl).c_str(), static_cast<unsigned long long>(controlSize),
+                static_cast<unsigned long long>(controlSize > sizeof(NacpStruct) ? controlSize - sizeof(NacpStruct) : 0));
+            report += controlLine;
         }
 
         // A game card, or a game that was archived: not ours to touch
@@ -1685,6 +1712,34 @@ int refileUpdates(std::string& report)
                   " installed\n" + fileGame(game);
         fixed++;
     }
+
+    // A game the console marks as cartridge software while nothing is in the
+    // slot: file it again from a clean record, the way a fresh install does
+    bool card = false;
+    nsIsGameCardInserted(&card);
+    if (!card)
+        for (s32 i = 0; i < listed; i++)
+        {
+            const u64 game = records[static_cast<size_t>(i)].application_id;
+            NsApplicationView before = {};
+            if (R_FAILED(nsGetApplicationView(&before, &game, 1)) || !(before.flags & 0x02000000))
+                continue;
+            const std::vector<RecordEntry> parts = installedParts(game);
+            if (parts.empty() || parts.front().key.type != META_APPLICATION)
+                continue;
+
+            char id[24];
+            std::snprintf(id, sizeof(id), "%016llX", static_cast<unsigned long long>(game));
+            const Result gone = deleteApplicationRecord(game);
+            Result back       = pushApplicationRecord(game, parts);
+            if (R_FAILED(back))
+                back = pushApplicationRecord(game, parts);
+            NsApplicationView after = {};
+            const Result seen       = nsGetApplicationView(&after, &game, 1);
+            report += std::string(id) + ": cartridge mark, record delete " + hexResult(gone) + ", file " +
+                      hexResult(back) + ", view " + hexResult(seen) + ", flags " + hexResult(static_cast<int>(before.flags)) +
+                      " to " + hexResult(static_cast<int>(after.flags)) + "\n";
+        }
 #else
     (void)report;
 #endif
